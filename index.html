@@ -398,8 +398,8 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 <dialog id="sec-dlg">
   <form class="cfg" id="sec-form">
     <h2>Enviar un secreto al mini PC</h2>
-    <p style="margin:0"><small>Contraseñas, tokens o claves que necesite una tarea. Se cifran aquí, en tu navegador, con la clave del mini PC, y solo él puede leerlos. Los guarda en <b>~/.config/&lt;destino&gt;</b> con permisos 600 y los borra de GitHub. No hace falta estar en casa: si el PC está apagado, se enciende.</small></p>
-    <label for="sec-dest">Destino (bajo ~/.config)
+    <p style="margin:0"><small>El navegador cifra el contenido y lo deja en el buzón privado. El mini PC confirma la entrega y guarda el archivo en <b>~/.config/tablero-secretos</b> con permisos 600.</small></p>
+    <label for="sec-dest">Ruta dentro del almacén de secretos
       <input id="sec-dest" type="text" required maxlength="200" autocomplete="off" spellcheck="false" placeholder="raidbot/credentials.env">
       <small>El que te haya pedido la tarea. Si ya existe, se sustituye entero.</small>
     </label>
@@ -692,7 +692,7 @@ const WAKE_REPO = "dhexen/tablero-web";
 const WAKE_BRANCH = "despertar", WAKE_FILE = "despertar.json";
 async function signalWake() {
   const home = WAKE_REPO;
-  if (!config.token) return;
+  if (!config.token) return false;
   const now = new Date();
   const text = JSON.stringify({ ts: Math.floor(now.getTime() / 1000), at: now.toISOString() }, null, 1) + "\n";
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -700,10 +700,11 @@ async function signalWake() {
       const cur = await gh("GET", `${home}/contents/${WAKE_FILE}?ref=${WAKE_BRANCH}`);
       const r = await gh("PUT", `${home}/contents/${WAKE_FILE}`, { message: "Tablero: hay tareas en cola para el PC",
         content: textToB64(text), branch: WAKE_BRANCH, ...(cur.ok && cur.data.sha ? { sha: cur.data.sha } : {}) });
-      if (r.ok) return;
-      if (r.status !== 409 && r.status !== 422) { console.warn("No he podido avisar al despertador del mini PC:", r.status); return; }
-    } catch (e) { console.warn("No he podido avisar al despertador del mini PC:", e); return; }
+      if (r.ok) return true;
+      if (r.status !== 409 && r.status !== 422) { console.warn("No he podido avisar al despertador del mini PC:", r.status); return false; }
+    } catch (e) { console.warn("No he podido avisar al despertador del mini PC:", e); return false; }
   }
+  return false;
 }
 
 /* ---------- adjuntos ----------
@@ -1220,7 +1221,7 @@ function replyForm(t) {
           planning ? h("button", { class: "btn primary", type: "button", onclick: go }, "Adelante, hazlo") : null,
           h("button", { class: `btn${planning ? "" : " primary"}`, type: "button", onclick: () => send({}) }, planning ? "Contestar y rehacer el plan" : "Enviar"),
           h("button", { class: "btn", type: "button", title: "Una contraseña o un token que pida la tarea: va cifrado y solo lo lee el mini PC",
-            onclick: () => openSecret(secretHint(t.agentNotes)) }, "🔒 Enviar secreto al PC"),
+            onclick: () => openSecret(secretHint(t.agentNotes), [t.repo, t.id]) }, "🔒 Enviar secreto al PC"),
           planning ? null : h("button", { class: "btn", type: "button", onclick: () => {
             if (open >= 0 && !confirm(`La subtarea ${open + 1}/${t.subtasks.length} sigue sin comprobar. ¿Dar el visto bueno de todas formas?`)) return;
             if (box.value.trim() && !confirm("Tienes texto sin enviar. ¿Dar el visto bueno de todas formas?")) return;
@@ -2073,7 +2074,7 @@ function renderProblems() {
 }
 /* Uso de las suscripciones de Claude y OpenAI (5 h y semanal): lo publica el agente del PC en uso.json, rama «uso»
    del repo del tablero, tras cada tarea y cada hora. */
-function usageRepo() { return (config.repos || []).find((r) => r.split("/")[1] === "tablero") || null; }
+function usageRepo() { return (config.repos || []).find((r) => r.split("/")[1] === "tablero") || "dhexen/tablero"; }
 async function loadUsage() {
   const repo = usageRepo();
   if (!repo || !config.token) { state.usage = null; state.live = null; return; }
@@ -2092,7 +2093,10 @@ async function loadUsage() {
   const [u, l, v] = await Promise.all([get("uso.json"), get("estado.json"), latest()]);
   state.pcLatest = v;
   if (u !== undefined) state.usage = u;
-  if (l !== undefined) state.live = l;
+  if (l !== undefined) {
+    state.live = l;
+    showSecretReceipt(l);
+  }
 }
 /* ---------- qué está haciendo el PC (estado.json) ---------- */
 const STALL_MIN = 10;   // sin actividad visible de Claude durante esto: puede estar atascada
@@ -2347,8 +2351,7 @@ $("cfg-form").addEventListener("submit", (e) => {
 
 /* ---------- enviar un secreto al mini PC (T-048) ----------
    Se cifra en el navegador con la clave pública que el PC publica en estado.json (RSA-OAEP SHA-256) y se deja en
-   buzon/<nombre>.json de la rama «secretos» del repo del tablero. Solo el PC tiene la clave privada: lo descifra, lo
-   guarda en ~/.config/<destino> con permisos 600 y vacía la rama. En GitHub nunca está el texto en claro. */
+   buzon/<nombre>.json de la rama privada «secretos». El PC descifra, guarda en su almacén y confirma la entrega. */
 const SECRET_BRANCH = "secretos", SECRET_MAX = 446;   // lo máximo que cabe en RSA-OAEP SHA-256 con clave de 4096 bits
 function secretDestError(d) {
   const parts = d.split("/");
@@ -2358,30 +2361,34 @@ function secretDestError(d) {
     return "Ese destino no se permite.";
   return "";
 }
-async function encryptSecret(pem, destino, contenido) {
+async function encryptSecret(pem, destino, contenido, tarea) {
   const der = Uint8Array.from(atob(String(pem).replace(/-----[^-]+-----|\s+/g, "")), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey("spki", der, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
-  const plain = new TextEncoder().encode(JSON.stringify({ destino, contenido }));
+  const plain = new TextEncoder().encode(JSON.stringify({ destino, contenido, ...(tarea ? { tarea } : {}) }));
   if (plain.length > SECRET_MAX) throw new Error(`Es demasiado largo (${plain.length} bytes con el destino; caben ${SECRET_MAX}).`);
   const enc = new Uint8Array(await crypto.subtle.encrypt({ name: "RSA-OAEP" }, key, plain));
   let bin = "";
   for (const b of enc) bin += String.fromCharCode(b);
   return btoa(bin);
 }
-async function sendSecret(destino, contenido) {
+async function sendSecret(destino, contenido, tarea) {
   const home = usageRepo();
   if (!home || !config.token) throw new Error("Falta el repo del tablero en Configurar.");
   if (!crypto.subtle) throw new Error("Este navegador no puede cifrar aquí (hace falta https).");
+  const repo = await gh("GET", home);
+  if (!repo.ok || repo.data.private !== true) throw new Error("El buzón requiere acceso al repositorio privado del Tablero.");
   await loadUsage();
+  if (state.live?.protocolo_secretos !== 2)
+    throw new Error("El mini PC aún no confirma el buzón privado actualizado. Prueba cuando publique su nuevo estado.");
   const pem = state.live && state.live.clave_secretos;
   if (!pem) throw new Error("El mini PC aún no ha publicado su clave. Se publica unos minutos después de encenderse con el agente al día: vuelve a probar entonces.");
-  const datos = await encryptSecret(pem, destino, contenido);
-  const path = `buzon/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.json`;
+  const datos = await encryptSecret(pem, destino, contenido, tarea);
+  const id = crypto.randomUUID().replaceAll("-", "");
+  const path = `buzon/${id}.json`;
   const put = () => gh("PUT", `${home}/contents/${path}`, { message: "Tablero: secreto cifrado para el PC",
     content: textToB64(JSON.stringify({ datos }) + "\n"), branch: SECRET_BRANCH });
   let r = await put();
   if (r.status === 404 || r.status === 422) {   // la rama aún no existe: se crea desde la principal
-    const repo = await gh("GET", home);
     const base = repo.ok ? await gh("GET", `${home}/git/ref/heads/${encodeURIComponent(repo.data.default_branch || "main")}`) : repo;
     if (!base.ok || !base.data.object) throw new Error(`GitHub respondió con el error ${base.status} al preparar el buzón.`);
     const made = await gh("POST", `${home}/git/refs`, { ref: `refs/heads/${SECRET_BRANCH}`, sha: base.data.object.sha });
@@ -2391,21 +2398,36 @@ async function sendSecret(destino, contenido) {
   if (r.status === 401) throw new Error("El token no es válido o ha caducado.");
   if (r.status === 403) throw new Error("El token no puede escribir en el repo del tablero («Contents: Read and write»).");
   if (!r.ok) throw new Error(`GitHub respondió con el error ${r.status} al enviar el secreto.`);
-  await signalWake();
+  return { id, wake: await signalWake() };
 }
 /* La ruta que pidió la tarea en su último mensaje (p. ej. «~/.config/raidbot/credentials.env»), para rellenarla. */
 function secretHint(notes) {
   const last = String(notes || "").split("\n\n---\n\n").pop();
-  const m = /~\/\.config\/([A-Za-z0-9._\/-]+[A-Za-z0-9_-])/.exec(last);
+  const m = /~\/\.config\/(?:tablero-secretos\/)?([A-Za-z0-9._\/-]+[A-Za-z0-9_-])/.exec(last);
   return m && !secretDestError(m[1]) ? m[1] : "";
 }
-function openSecret(dest) {
+let secretTask = null, pendingSecret = null;
+function showSecretReceipt(live) {
+  const receipt = pendingSecret && live?.recibos_secretos?.[pendingSecret];
+  if (!receipt) return;
+  const msg = { guardado: "El mini PC confirmó que guardó el secreto.",
+    reanudado: "El mini PC guardó el secreto y puso la tarea en cola.",
+    rechazado: "El mini PC rechazó el envío." };
+  if (msg[receipt.estado]) {
+    pendingSecret = null;
+    setSecStatus(msg[receipt.estado], receipt.estado === "rechazado");
+    if (receipt.estado === "reanudado") setTimeout(refresh, 0);
+  }
+}
+function openSecret(dest, task) {
   closeConfig();
+  secretTask = dest && Array.isArray(task) ? { dest, task } : null;
   $("sec-dest").value = typeof dest === "string" ? dest : ""; $("sec-text").value = ""; setSecStatus("");
+  if (pendingSecret) setSecStatus("Enviado al buzón privado. Esperando confirmación del mini PC.");
   const dlg = $("sec-dlg");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
 }
-function closeSecret() { const dlg = $("sec-dlg"); if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
+function closeSecret() { const dlg = $("sec-dlg"); $("sec-text").value = ""; if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
 function setSecStatus(msg, isErr) { const s = $("sec-status"); s.textContent = msg || ""; s.className = "status" + (isErr ? " err" : ""); }
 $("cfg-secret").addEventListener("click", () => openSecret(""));
 $("sec-cancel").addEventListener("click", closeSecret);
@@ -2418,9 +2440,11 @@ $("sec-form").addEventListener("submit", async (e) => {
   const btn = $("sec-send"); btn.disabled = true;
   setSecStatus("Cifrando y enviando…");
   try {
-    await sendSecret(destino, contenido);
+    const sent = await sendSecret(destino, contenido, secretTask?.dest === destino ? secretTask.task : null);
+    pendingSecret = sent.id;
     $("sec-text").value = "";
-    setSecStatus(`Enviado. El PC lo guardará en ~/.config/${destino} en cuanto esté encendido (te avisa por ntfy).`);
+    setSecStatus(sent.wake ? "Enviado al buzón privado. Esperando confirmación del mini PC." :
+      "Enviado al buzón privado. GitHub no confirmó la señal de encendido del NAS.", !sent.wake);
   } catch (err) { setSecStatus(err.message, true); }
   btn.disabled = false;
 });
@@ -2583,7 +2607,7 @@ async function doMove(repo, id, to, opts = {}) {
 setInterval(async () => {
   if (document.hidden || state.loading || state.demo) return;
   const busy = state.projects.some((p) => p.tasks.some((t) => agentActivo(t.agent)));
-  if (!busy && Date.now() - (state.usageAt || 0) < 300000) return;
+  if (!busy && !pendingSecret && Date.now() - (state.usageAt || 0) < 300000) return;
   state.usageAt = Date.now();
   await loadUsage(); renderUsage();
   if (busy) { renderBoard(); refreshLiveViews(); refreshOpenConvs(); }
