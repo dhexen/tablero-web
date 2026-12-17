@@ -2378,10 +2378,10 @@ async function sendSecret(destino, contenido, tarea) {
   const repo = await gh("GET", home);
   if (!repo.ok || repo.data.private !== true) throw new Error("El buzón requiere acceso al repositorio privado del Tablero.");
   await loadUsage();
-  if (state.live?.protocolo_secretos !== 2)
-    throw new Error("El mini PC aún no confirma el buzón privado actualizado. Prueba cuando publique su nuevo estado.");
   const pem = state.live && state.live.clave_secretos;
   if (!pem) throw new Error("El mini PC aún no ha publicado su clave. Se publica unos minutos después de encenderse con el agente al día: vuelve a probar entonces.");
+  if (state.live?.protocolo_secretos !== 2)
+    throw new Error("El mini PC aún no confirma el buzón privado actualizado. Prueba cuando publique su nuevo estado.");
   const datos = await encryptSecret(pem, destino, contenido, tarea);
   const id = crypto.randomUUID().replaceAll("-", "");
   const path = `buzon/${id}.json`;
