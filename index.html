@@ -1609,7 +1609,6 @@ function parseBoard(text, repo) {
       agentSession: t.agent_session != null ? String(t.agent_session) : "",
       agentBranch: t.agent_branch != null ? String(t.agent_branch) : "",
       agentRequest: t.agent_request != null ? String(t.agent_request) : "",
-      agentWait: t.agent_wait != null ? String(t.agent_wait) : "",
       agentStop: t.agent_stop === true || ["true", "yes", "si", "sí"].includes(fold(t.agent_stop)),
       agentMerge: t.agent_merge === true || fold(t.agent_merge) === "true",
       agentCost: costOf(t),
@@ -1918,11 +1917,6 @@ const agentActivo = (agent) => agent === "trabajando" || agent === "validando";
 const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC está trabajando", "run"], validando: ["validando el commit", "run"], plan: ["plan listo", "ask"], parada: ["el PC se paró", "ask"], error: ["el PC falló", "err"] };
 const PLAN_LABEL = { cola: ["en cola: preparará el plan", ""], trabajando: ["preparando el plan", "run"] };
 function agentPill(t) {
-  const resume = Date.parse(t.agentWait);
-  if ((t.agent === "cola" || t.agent === "validando") && resume > Date.now()) {
-    const when = new Date(resume).toLocaleString("es-ES", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
-    return h("span", { class: "pill agent ask" }, `Espera de cuota · desde ${when}`);
-  }
   if (t.agentMerge && (t.agent === "cola" || t.agent === "trabajando")) return h("span", { class: "pill agent run" }, t.agent === "cola" ? "en cola: se fusionará" : "fusionando");
   const next = t.agentSubtasks && t.status === "en_curso" && t.agent === "cola" ? t.subtasks.findIndex((s) => s.status !== "hecho") : -1;
   if (next >= 0) return h("span", { class: "pill agent" }, `en cola: subtarea ${next + 1}/${t.subtasks.length}`);
