@@ -2239,6 +2239,7 @@ function openTask(t) {
     h("div", { class: "task-cols" },
     h("div", { class: "task-main" },
     agentActivo(t.agent) ? liveBlock(t) : null,
+    secretLogBlock(t),
     t.agentNotes || t.pr || (t.prOthers || []).length ? section("Conversación", [t.agentNotes ? chatThread(t.agentNotes) : null,
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null,
       ...(t.prOthers || []).map((u) => h("p", null, h("a", { href: u, target: "_blank", rel: "noopener" },
@@ -2693,18 +2694,39 @@ function secretHint(notes) {
   const m = /~\/\.config\/(?:tablero-secretos\/)?([A-Za-z0-9._\/-]+[A-Za-z0-9_-])/.exec(last);
   return m && !secretDestError(m[1]) ? m[1] : "";
 }
-let secretTask = null, pendingSecret = null;
+/* Registro local (solo ids, ruta y horas: nunca el contenido) para que el aviso sobreviva al diálogo y a recargar. */
+const SECLOG_KEY = "tablero.secretos";
+function secLog() { try { const o = JSON.parse(localStorage.getItem(SECLOG_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; } }
+function secLogSet(id, patch) {
+  const log = secLog(); log[id] = { ...(log[id] || {}), ...patch };
+  const keys = Object.keys(log).sort((a, b) => (log[b].sentAt || 0) - (log[a].sentAt || 0)).slice(0, 50);
+  const out = {}; for (const k of keys) out[k] = log[k];
+  try { localStorage.setItem(SECLOG_KEY, JSON.stringify(out)); } catch (_) {}
+}
+let secretTask = null, pendingSecret = Object.keys(secLog()).find((k) => secLog()[k].estado === "enviado") || null;
+const SEC_MSG = { guardado: "El portátil confirmó que guardó el secreto.",
+  reanudado: "El portátil guardó el secreto y puso la tarea en cola.",
+  rechazado: "El portátil rechazó el envío." };
+function secTime(ms) { return new Date(ms).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); }
 function showSecretReceipt(live) {
   const receipt = pendingSecret && live?.recibos_secretos?.[pendingSecret];
   if (!receipt) return;
-  const msg = { guardado: "El portátil confirmó que guardó el secreto.",
-    reanudado: "El portátil guardó el secreto y puso la tarea en cola.",
-    rechazado: "El portátil rechazó el envío." };
-  if (msg[receipt.estado]) {
+  if (SEC_MSG[receipt.estado]) {
+    const entry = secLog()[pendingSecret] || {};
+    secLogSet(pendingSecret, { estado: receipt.estado, at: Date.now() });
     pendingSecret = null;
-    setSecStatus(msg[receipt.estado], receipt.estado === "rechazado");
+    setSecStatus(SEC_MSG[receipt.estado], receipt.estado === "rechazado");
+    toast(`${entry.task ? entry.task[1] + ": " : ""}${SEC_MSG[receipt.estado]}`, 10000);
     if (receipt.estado === "reanudado") setTimeout(refresh, 0);
   }
+}
+function secretLogBlock(t) {
+  const rows = Object.values(secLog()).filter((e) => e.task && e.task[0] === t.repo && e.task[1] === t.id)
+    .sort((a, b) => (b.sentAt || 0) - (a.sentAt || 0)).slice(0, 5);
+  if (!rows.length) return null;
+  return h("section", null, h("h3", null, "Secretos enviados"), ...rows.map((e) => h("p", null,
+    `🔒 ${e.dest ? e.dest + " · " : ""}enviado ${secTime(e.sentAt)}` + (e.estado === "enviado" ? " · esperando confirmación del PC"
+      : ` · ${(SEC_MSG[e.estado] || "").replace(/^El portátil /, "PC: ")} (${secTime(e.at)})`))));
 }
 function openSecret(dest, task) {
   closeConfig();
@@ -2729,7 +2751,10 @@ $("sec-form").addEventListener("submit", async (e) => {
   try {
     const sent = await sendSecret(destino, contenido, secretTask?.dest === destino ? secretTask.task : null);
     pendingSecret = sent.id;
+    secLogSet(sent.id, { task: secretTask?.dest === destino ? secretTask.task : null, dest: destino, sentAt: Date.now(), estado: "enviado" });
+    toast(`Secreto enviado al buzón privado${secretTask?.dest === destino ? ` (${secretTask.task[1]})` : ""}. Esperando que el PC lo confirme.`, 8000);
     $("sec-text").value = "";
+    if (sent.wake) closeSecret();   // el aviso (toast) queda fuera del diálogo modal
     setSecStatus(sent.wake ? "Enviado al buzón privado. Esperando confirmación del portátil." :
       "Enviado al buzón privado. GitHub no confirmó la señal de encendido del NAS.", !sent.wake);
   } catch (err) { setSecStatus(err.message, true); }
@@ -2908,9 +2933,9 @@ setInterval(() => {
 
 /* ---------- nueva tarea ---------- */
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, ms) {
   const t = $("toast"); t.textContent = msg; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms || 4000);
 }
 function setNewStatus(msg, isErr) { const s = $("new-status"); s.textContent = msg || ""; s.className = "status" + (isErr ? " err" : ""); }
 function openNewTask() {
