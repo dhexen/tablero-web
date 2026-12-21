@@ -73,8 +73,11 @@ a{color:var(--accent)}
 .usage .uw.mid .ubar span{background:var(--s-revision)}
 .usage .uw.hi .ubar span{background:var(--err-ink)}
 .usage .pcst{white-space:nowrap}
+.usage .ug{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
+.usage .ug + .ug{border-left:1px solid var(--line);padding-left:14px}
 .usage .uw[data-pc]{white-space:nowrap}
 .usage .uw[data-pc] .ubar{width:40px}
+.usage .ug .ubar{width:36px}
 .usage .up{color:var(--ink);font-weight:500}
 .usage small{font-size:12px}
 .top h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
@@ -278,9 +281,9 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .top{gap:6px 10px;flex-wrap:wrap}
   .top h1{font-size:18px;flex:1;min-width:0}
   .top .meta{display:none}
-  /* En el tablero (móvil) se ocultan las barras de Claude/OpenAI, pero el estado del portátil se queda */
-  .wrap[data-view="board"] .usage:not(:has([data-pc])){display:none}
-  .wrap[data-view="board"] .usage > :not(.pcst):not([data-pc]){display:none}
+  /* En el tablero (móvil) se ocultan Claude/Codex/OpenAI, pero el portátil, el sistema y Raid se quedan */
+  .wrap[data-view="board"] .usage:not(:has(.ug:not(.api))){display:none}
+  .wrap[data-view="board"] .usage .ug.api{display:none}
   .top .actions{margin-left:auto;width:auto;flex-wrap:nowrap;gap:6px}
   .top .actions .btn{flex:none;width:44px;height:44px;min-height:44px;padding:0;display:inline-flex;align-items:center;justify-content:center}
   .btn .ico{display:block}
@@ -306,19 +309,17 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .chip i{width:8px;height:8px;border-radius:50%;background:var(--sc);align-self:center}
   .chip small{font:400 12px var(--font);color:var(--muted)}
   .proj:first-child{border-style:dashed}
-  /* Uso de Claude: panel con dos medidores grandes */
-  .usage{order:5;flex:1 1 100%;display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
-  .usage .ut{grid-column:1/-1;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-  .usage > small{grid-column:1/-1;margin-top:-4px}
-  .usage .pcst{grid-column:1/-1}
-  .usage .uw[data-pc] .ubar{width:100%}
-  .usage .uw[data-pc="Red"]{grid-column:1/-1}
-  .usage .uw[data-pc] .up{font-size:18px}
-  .usage .uw{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 8px;min-width:0}
-  .usage .uw > span:first-child{font-size:13px;color:var(--muted)}
-  .usage .up{font-size:24px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
-  .usage .ubar{grid-column:1/-1;width:100%;height:10px;border-radius:5px}
-  .usage .uw small{grid-column:1/-1;font-size:12px}
+  /* Estadísticas: una franja de 12 px que ocupa 1-2 líneas */
+  .usage{order:5;flex:1 1 100%;gap:2px 8px;font-size:12px;line-height:1.5;padding:4px 0;border-top:1px solid var(--line)}
+  .usage .ug{gap:2px 8px}
+  .usage .ug + .ug{padding-left:8px}
+  .usage .ug{flex-wrap:nowrap;white-space:nowrap}
+  .usage .ug.api .ubar{display:none}
+  .usage .ug[data-g="raid"]{white-space:normal}
+  .usage .ug .ubar,.usage .uw[data-pc] .ubar{width:24px;height:5px}
+  .usage .uw{gap:4px}
+  .usage .uw[data-pc="Red"]{display:none}
+  .usage .ut{font-size:12px}
   .wrap[data-view="list"] .tools,.wrap[data-view="list"] .tabs,.wrap[data-view="list"] .board,.wrap[data-view="list"] .back{display:none}
   .wrap[data-view="list"] .sticky{position:static;border-bottom:0}
   .wrap[data-view="board"] .projects{display:none}
@@ -2502,36 +2503,66 @@ function fmtBytes(n) {   // 1536 → «1,5 KB»
   return `${nf(n, i === 0 || n >= 100 ? 0 : 1)} ${u[i]}`;
 }
 /* CPU, RAM, disco y red del portátil (media del último minuto, de estado.json). Solo con el PC encendido. */
+/* «Raid ▶ jugando» o «Raid en espera · ⚡ actual/máx · faltan N» (energía estimada con minutos_por_punto). Solo con el PC encendido. */
+function raidGroup() {
+  const l = state.live, r = l && l.raid;
+  if (!r || typeof r !== "object" || !r.servicio || l.updated == null) return null;
+  const m = minsSince(l.updated);
+  if (m == null || m >= PC_OFF_MIN) return null;
+  const num = (x) => typeof x === "number" && isFinite(x);
+  const hm = (d) => d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  const hasE = num(r.energia) && num(r.energia_max);
+  if (r.jugando) {
+    return h("span", { class: "uw", "data-pc": "Raid", title: `Raidbot está jugando.${hasE ? ` Última energía conocida: ${Math.round(r.energia)}/${Math.round(r.energia_max)}.` : ""}` },
+      h("span", null, "Raid"), h("span", { class: "up" }, "▶ jugando"));
+  }
+  let text = "en espera", title = "Raidbot está en espera.";
+  if (hasE) {
+    const mpp = num(r.minutos_por_punto) && r.minutos_por_punto > 0 ? r.minutos_por_punto : 3;
+    const t0 = r.ultima ? new Date(r.ultima).getTime() : NaN;
+    const gained = isNaN(t0) ? 0 : Math.floor(Math.max(0, Date.now() - t0) / 60000 / mpp);
+    const cur = Math.min(r.energia_max, Math.round(r.energia) + gained), falta = Math.max(0, Math.round(r.energia_max) - cur);
+    text = `en espera · ⚡ ${cur}/${Math.round(r.energia_max)} · faltan ${falta}`;
+    title += ` Energía estimada ${cur}/${Math.round(r.energia_max)} (1 punto cada ${mpp} min).`;
+    if (falta > 0) title += ` Llena a las ${hm(new Date(Date.now() + falta * mpp * 60000))}.`;
+  }
+  const px = r.proxima ? new Date(r.proxima) : null;
+  if (px && !isNaN(px)) title += ` Próxima sesión: ${hm(px)}.`;
+  return h("span", { class: "uw", "data-pc": "Raid", title }, h("span", null, "Raid"), h("span", { class: "up" }, text));
+}
 function pcStats() {
   const l = state.live, s = l && l.sistema;
-  if (!s || typeof s !== "object" || l.updated == null) return [];
+  if (!l || l.updated == null) return [];
+  const raid = raidGroup();
+  const wrapRaid = () => (raid ? [h("span", { class: "ug", "data-g": "raid" }, raid)] : []);
+  if (!s || typeof s !== "object") return wrapRaid();
   const m = minsSince(l.updated);
   if (m == null || m >= PC_OFF_MIN) return [];
   const level = (p) => (p >= 90 ? " hi" : p >= 70 ? " mid" : "");
   const bar = (label, pct, text, title) => {
     pct = Math.max(0, Math.min(100, Math.round(pct)));
     return h("span", { class: "uw" + level(pct), "data-pc": label, title },
-      h("span", null, label), h("span", { class: "ubar" }, h("span", { style: `width:${pct}%` })), h("span", { class: "up" }, text));
+      h("span", null, label), h("span", { class: "ubar" }, h("span", { style: `width:${pct}%` })), h("span", { class: "up" }, text));   // solo el %: los GB van al title
   };
   const out = [], v = (x) => typeof x === "number" && isFinite(x);
   const win = `media del último minuto${s.nucleos ? `, ${s.nucleos} núcleos` : ""}`;
   const carga = Array.isArray(s.carga) ? ` Carga: ${s.carga.map((x) => nf(x, 2)).join(" · ")}.` : "";
   if (v(s.cpu)) out.push(bar("CPU", s.cpu, `${Math.round(s.cpu)} %`, `CPU: ${nf(s.cpu)} % (${win}).${carga}`));
   const r = s.ram;
-  if (r && r.total > 0) out.push(bar("RAM", 100 * r.usada / r.total, `${fmtBytes(r.usada)} / ${fmtBytes(r.total)}`, `Memoria usada: ${nf(100 * r.usada / r.total)} % (sin contar la caché).`));
+  if (r && r.total > 0) out.push(bar("RAM", 100 * r.usada / r.total, `${Math.round(100 * r.usada / r.total)} %`, `Memoria usada: ${fmtBytes(r.usada)} / ${fmtBytes(r.total)} (${nf(100 * r.usada / r.total)} %, sin contar la caché).`));
   const d = s.disco;
-  if (d && d.total > 0) out.push(bar("Disco", 100 * d.usado / d.total, `${fmtBytes(d.usado)} / ${fmtBytes(d.total)}`, `Disco usado: ${nf(100 * d.usado / d.total)} %.${s.io ? ` Lectura ${fmtBytes(s.io.lectura)}/s · escritura ${fmtBytes(s.io.escritura)}/s (${win}).` : ""}`));
+  if (d && d.total > 0) out.push(bar("Disco", 100 * d.usado / d.total, `${Math.round(100 * d.usado / d.total)} %`, `Disco usado: ${fmtBytes(d.usado)} / ${fmtBytes(d.total)} (${nf(100 * d.usado / d.total)} %).${s.io ? ` Lectura ${fmtBytes(s.io.lectura)}/s · escritura ${fmtBytes(s.io.escritura)}/s (${win}).` : ""}`));
   const n = s.red;
-  if (n && v(n.rx) && v(n.tx)) out.push(h("span", { class: "uw", "data-pc": "Red", title: `Red: ${win}.` },
+  if (n && v(n.rx) && v(n.tx)) out.push(h("span", { class: "uw", "data-pc": "Red", title: `Red: ↓${fmtBytes(n.rx)}/s ↑${fmtBytes(n.tx)}/s (${win}).` },
     h("span", null, "Red"), h("span", { class: "up" }, `↓${fmtBytes(n.rx)}/s ↑${fmtBytes(n.tx)}/s`)));
-  return out;
+  return [...(out.length ? [h("span", { class: "ug", "data-g": "sistema" }, ...out)] : []), ...wrapRaid()];
 }
 function renderUsage() {
   const box = $("usage"); box.replaceChildren();
   const u = state.usage;
   if (state.demo) return;
   const pc = pcStatus();
-  if (pc) box.append(pc);
+  if (pc) box.append(h("span", { class: "ug", "data-g": "portatil" }, pc));
   box.append(...pcStats());
   if (!u) return;
   const hm = (d) => d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
@@ -2545,27 +2576,24 @@ function renderUsage() {
     const level = expired ? "" : pct >= 90 ? " hi" : pct >= 70 ? " mid" : "";
     return h("span", { class: "uw" + level,
         title: expired ? `Se renovó (${when}). El dato nuevo llega con la próxima tarea del PC o en menos de una hora.`
-          : `${label}: ${pct} % usado, queda ${100 - pct} %.${when ? ` Se renueva: ${when}.` : ""}` },
+          : `${label === "sem" ? "semana" : label}: ${pct} % usado, queda ${100 - pct} %.${when ? ` Se renueva: ${when}.` : ""}` },
       h("span", null, label),
       h("span", { class: "ubar" }, h("span", { style: `width:${expired ? 0 : Math.min(100, pct)}%` })),
       h("span", { class: "up" }, expired ? "renovado" : `${pct} %`),
-      when && !expired ? h("small", null, `↻ ${when}`) : null);
+      null);
   };
   const updated = u.updated ? new Date(u.updated) : null;
   const cx = u.codex && typeof u.codex === "object" ? u.codex : null;   // Codex (OpenAI), aparte de Claude
-  box.append(...[h("span", { class: "ut" }, "Claude"), win("five_hour", "5 h"), win("seven_day", "semana"),
-    cx ? h("span", { class: "ut", "data-engine": "codex" }, "Codex") : null,
-    cx ? win("five_hour", "5 h", cx) : null, cx ? win("seven_day", "semana", cx) : null,
-    updated && !isNaN(updated) ? h("small", { title: "Cuándo lo midió el PC" }, minutesAgo(updated)) : null,
-    ...openaiGroup(u.openai, win)].filter(Boolean));   // append(null) escribiría «null»
-}
-function openaiGroup(o, win) {   // suscripción de ChatGPT/Codex: mismas ventanas que Claude
-  if (!o || typeof o !== "object") return [];
-  const wins = [win("five_hour", "5 h", o), win("seven_day", "semana", o)].filter(Boolean);
-  if (!wins.length) return [];
-  const at = o.updated ? new Date(o.updated) : null;
-  return [h("span", { class: "ut", "data-engine": "openai" }, "OpenAI"), ...wins,
-    at && !isNaN(at) ? h("small", { title: "Cuándo lo midió el PC" }, minutesAgo(at)) : null];
+  const ago = (t) => (t && !isNaN(t) ? ` Medido por el PC ${minutesAgo(t)}.` : "");
+  const grp = (name, label, wins, at) => {
+    wins = wins.filter(Boolean);
+    return wins.length ? h("span", { class: "ug api", "data-g": name, title: ago(at).trim() }, h("span", { class: "ut", "data-engine": name }, label), ...wins) : null;
+  };
+  const og = u.openai && typeof u.openai === "object" ? u.openai : null;
+  const oat = og && og.updated ? new Date(og.updated) : null;
+  box.append(...[grp("claude", "Claude", [win("five_hour", "5 h"), win("seven_day", "sem")], updated),
+    cx ? grp("codex", "Codex", [win("five_hour", "5 h", cx), win("seven_day", "sem", cx)], updated) : null,
+    og ? grp("openai", "OpenAI", [win("five_hour", "5 h", og), win("seven_day", "sem", og)], oat) : null].filter(Boolean));   // append(null) escribiría «null»
 }
 
 function renderAll() { applyView(); renderUsage(); renderTop(); renderBanner(); renderProjects(); renderBoard(); renderProblems(); }
