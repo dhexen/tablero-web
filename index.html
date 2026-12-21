@@ -237,6 +237,7 @@ a{color:var(--accent)}
 #view-dlg iframe.vframe{flex:1;width:100%;border:0;background:#fff;min-height:0}
 #view-dlg .vbar .vwarn{color:#fbbf24;font-size:.85em}
 #view-dlg .vbody img{max-width:100%;max-height:100%;object-fit:contain}
+#view-dlg .vreport{flex:1;overflow:auto;min-height:0;margin:0 auto 12px;width:min(720px,calc(100% - 24px));padding:12px 18px;border-radius:12px;background:var(--surface);color:var(--ink)}
 .filepick{display:flex;flex-direction:column;gap:5px;font-weight:500;font-size:14px}
 .filepick small{font-weight:400;color:var(--muted);font-size:12.5px}
 
@@ -2530,6 +2531,36 @@ function raidGroup() {
   if (px && !isNaN(px)) title += ` Próxima sesión: ${hm(px)}.`;
   return h("span", { class: "uw", "data-pc": "Raid", title }, h("span", null, "Raid"), h("span", { class: "up" }, text));
 }
+/* Próxima sesión de raidbot y último informe. Se enseñan también con el PC apagado: es cuando más interesa saber
+   cuándo vuelve a jugar y qué hizo la última vez. */
+function raidSession() {
+  const r = state.live && state.live.raid;
+  if (!r || typeof r !== "object") return null;
+  const when = (d) => `${d.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit" })} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`;
+  const px = r.servicio && r.proxima ? new Date(r.proxima) : null;
+  const inf = r.informe && r.informe.texto ? r.informe : null;
+  const items = [];
+  if (px && !isNaN(px)) {
+    const due = px.getTime() <= Date.now();
+    items.push(h("span", { class: "uw", "data-pc": "Próxima sesión", title: due ? `Tocaba el ${when(px)}: está en marcha o esperando su turno.` : "Próxima sesión de raidbot." },
+      h("span", null, "Próxima sesión"), h("span", { class: "up" }, due ? (r.jugando ? "en marcha" : "pendiente") : when(px))));
+  }
+  if (inf) {
+    const at = inf.hora ? new Date(inf.hora) : null;
+    const name = `Informe de Raid · ${at && !isNaN(at) ? when(at) : inf.fecha}`;
+    items.push(h("span", { class: "uw", "data-pc": "Informe" },
+      h("button", { class: "btn ghost", type: "button", title: name, onclick: () => openReport(name, inf.texto) }, "📄 Ver informe")));
+  }
+  return items.length ? h("span", { class: "ug", "data-g": "raid" }, ...items) : null;
+}
+function openReport(name, text) {
+  const dlg = $("view-dlg");
+  const close = h("button", { class: "btn ghost", type: "button", "aria-label": "Cerrar informe", onclick: () => dlg.close() }, "✕");
+  dlg.onclose = () => { dlg.replaceChildren(); dlg.onclose = null; };
+  dlg.replaceChildren(h("div", { class: "vbar" }, h("span", { class: "vname" }, name), close),
+    h("div", { class: "vreport md" }, mdBlocks(String(text).split("\n"))));
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+}
 function pcStats() {
   const l = state.live, s = l && l.sistema;
   if (!l || l.updated == null) return [];
@@ -2564,6 +2595,8 @@ function renderUsage() {
   const pc = pcStatus();
   if (pc) box.append(h("span", { class: "ug", "data-g": "portatil" }, pc));
   box.append(...pcStats());
+  const session = raidSession();
+  if (session) box.append(session);
   if (!u) return;
   const hm = (d) => d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
   const win = (key, label, src = u) => {
