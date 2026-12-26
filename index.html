@@ -229,6 +229,24 @@ a{color:var(--accent)}
 .links .lk{display:flex;align-items:center;gap:6px}
 .links .lk a.btn{text-decoration:none}
 .links form{display:flex;flex-wrap:wrap;gap:6px}
+/* Calendario de Raid */
+#raid-dlg{width:min(760px,calc(100vw - 16px))}
+.rcal{padding:16px;display:flex;flex-direction:column;gap:12px}
+.rcal h2{margin:0;font-size:18px}
+.rcal p{margin:0;color:var(--muted);font-size:13px}
+.rcal .rmode{display:flex;gap:6px;flex-wrap:wrap}
+.rcal .rmode [aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}
+.rgrid{display:grid;grid-template-columns:auto repeat(7,minmax(0,1fr));gap:3px;font-size:12px;font-variant-numeric:tabular-nums}
+.rgrid .rh{color:var(--muted);align-self:center;padding-right:4px;white-space:nowrap}
+.rgrid button{min-height:32px;padding:0;border:1px solid var(--line);border-radius:6px;cursor:pointer;background:none;overflow:hidden}
+.rgrid button.rd{font-weight:600;line-height:1.2}
+.rgrid button.rs[aria-pressed="true"]{background:color-mix(in srgb,var(--s-hecho) 22%,var(--surface));border-color:color-mix(in srgb,var(--s-hecho) 45%,var(--line))}
+.rgrid button.rs[aria-pressed="false"]{background:var(--sunken);color:var(--muted)}
+.rgrid button.rs[aria-pressed="false"]::after{content:"✕"}
+.rgrid button:disabled{opacity:.35;cursor:default}
+.rcal .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rcal .row .spacer{flex:1}
+.rcal .status{min-height:1.4em}
 #view-dlg{width:100vw;height:100vh;max-width:none;max-height:none;margin:0;border:0;padding:0;background:rgb(0 0 0 / .92);color:#fff}
 #view-dlg[open]{display:flex;flex-direction:column}
 #view-dlg .vbar{display:flex;align-items:center;gap:10px;padding:8px 12px}
@@ -511,6 +529,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 </dialog>
 
 <dialog id="view-dlg" aria-label="Visor"></dialog>
+<dialog id="raid-dlg" aria-labelledby="raid-title"></dialog>
 
 <div class="toast" id="toast" role="status" hidden></div>
 
@@ -2551,7 +2570,113 @@ function raidSession() {
     items.push(h("span", { class: "uw", "data-pc": "Informe" },
       h("button", { class: "btn ghost", type: "button", title: name, onclick: () => openReport(name, inf.texto) }, "📄 Ver informe")));
   }
+  if (r.espera) items.push(h("span", { class: "uw", "data-pc": "Raid espera", title: "Raidbot no juega por ahora." }, h("span", null, `Raid espera: ${r.espera}`)));
+  if (r.servicio && r.repo) items.push(h("span", { class: "uw", "data-pc": "Calendario" },
+    h("button", { class: "btn ghost", type: "button", title: "Ver las próximas sesiones de Raid y elegir cuándo puede jugar", onclick: openRaidCal }, "📅 Calendario de Raid")));
   return items.length ? h("span", { class: "ug", "data-g": "raid" }, ...items) : null;
+}
+/* ---------- calendario de Raid ----------
+   Franjas de 2 h en las que raidbot puede jugar. Se guardan en horario.json, en la rama «horario» del repo de Raid (no lanza pruebas); el
+   portátil la descarga cada minuto. semana: franjas quitadas de cada día (0 = lunes). dias: cambios de una fecha, que mandan. */
+const RAID_SLOTS = [8, 10, 12, 14, 16, 18, 20, 22], RAID_FILE = "horario.json", RAID_BRANCH = "horario";
+const RAID_DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const raidWeekOn = (cal, wd, slot) => !(cal.semana[wd] || []).includes(slot);
+function raidOn(cal, day, slot) {
+  const o = cal.dias[isoDay(day)];
+  return o && String(slot) in o ? o[slot] !== false : raidWeekOn(cal, (day.getDay() + 6) % 7, slot);
+}
+function raidSetWeek(cal, wd, slot, on) {
+  const off = new Set(cal.semana[wd] || []);
+  if (on) off.delete(slot); else off.add(slot);
+  if (off.size) cal.semana[wd] = [...off].sort((a, b) => a - b); else delete cal.semana[wd];
+}
+function raidSetDay(cal, day, slot, on) {
+  const key = isoDay(day), o = { ...(cal.dias[key] || {}) };
+  if (raidWeekOn(cal, (day.getDay() + 6) % 7, slot) === on) delete o[slot]; else o[slot] = on;
+  if (Object.keys(o).length) cal.dias[key] = o; else delete cal.dias[key];
+}
+async function raidLoad(repo) {
+  const r = await gh("GET", `${repo}/contents/${RAID_FILE}?ref=${RAID_BRANCH}`);
+  if (r.status === 404) return { sha: null, cal: { semana: {}, dias: {} } };
+  if (!r.ok) throw new Error(`GitHub respondió con el error ${r.status} al leer el calendario.`);
+  const c = JSON.parse(b64ToText(r.data.content));
+  return { sha: r.data.sha, cal: { semana: c.semana || {}, dias: c.dias || {} } };
+}
+async function raidSave(repo, sha, cal) {
+  const hoy = isoDay(new Date());
+  const dias = Object.fromEntries(Object.entries(cal.dias).filter(([d]) => d >= hoy).sort());
+  const put = () => gh("PUT", `${repo}/contents/${RAID_FILE}`, { message: "Calendario de Raid (desde el tablero)",
+    content: textToB64(JSON.stringify({ semana: cal.semana, dias }, null, 1) + "\n"), branch: RAID_BRANCH, ...(sha ? { sha } : {}) });
+  let r = await put();
+  if (!sha && (r.status === 404 || r.status === 422)) {      // la rama aún no existe: se crea desde la principal
+    const info = await gh("GET", repo);
+    const base = info.ok ? await gh("GET", `${repo}/git/ref/heads/${encodeURIComponent(info.data.default_branch || "main")}`) : info;
+    if (!base.ok || !base.data.object) throw new Error(`GitHub respondió con el error ${base.status} al preparar el calendario.`);
+    const made = await gh("POST", `${repo}/git/refs`, { ref: `refs/heads/${RAID_BRANCH}`, sha: base.data.object.sha });
+    if (!made.ok && made.status !== 422) throw new Error(`GitHub respondió con el error ${made.status} al crear la rama del calendario.`);
+    r = await put();
+  }
+  if (r.status === 409 || r.status === 422) throw new Error("El calendario cambió en otro sitio. Ciérralo y vuelve a abrirlo.");
+  if (r.status === 403 || r.status === 404) throw new Error("El token no puede escribir en el repo de Raid («Contents: Read and write»).");
+  if (!r.ok) throw new Error(`GitHub respondió con el error ${r.status} al guardar.`);
+  return r.data.content ? r.data.content.sha : null;
+}
+async function openRaidCal() {
+  const dlg = $("raid-dlg"), raid = state.live.raid, repo = raid.repo;
+  const say = h("span", { class: "status", role: "status" }, "Cargando…"), body = h("div", { class: "rcal" });
+  const close = h("button", { class: "btn", type: "button", onclick: () => dlg.close() }, "Cerrar");
+  dlg.onclose = () => { dlg.replaceChildren(); dlg.onclose = null; };
+  body.append(h("h2", { id: "raid-title" }, "Calendario de Raid"), say, h("div", { class: "row" }, close));
+  dlg.replaceChildren(body);
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  let data;
+  try { data = await raidLoad(repo); } catch (e) { say.textContent = e.message; return; }
+  const cal = data.cal, now = new Date();
+  const days = Array.from({ length: 7 }, (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + i));
+  const expected = {};       // «2026-12-27/8» -> hora aproximada de la sesión prevista
+  for (const iso of raid.previstas || []) {
+    const d = new Date(iso), key = `${isoDay(d)}/${d.getHours() - d.getHours() % 2}`;
+    if (!isNaN(d) && !expected[key]) expected[key] = d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  }
+  let week = false, dirty = false;
+  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    save.disabled = true; say.textContent = "Guardando…";
+    try { data.sha = await raidSave(repo, data.sha, cal); dirty = false; say.textContent = "Guardado. El portátil lo aplica en un par de minutos si está encendido; si no, al encenderse."; }
+    catch (e) { say.textContent = e.message; save.disabled = false; }
+  } }, "Guardar");
+  const draw = () => {
+    const cols = week ? RAID_DAYS.map((n, wd) => ({ name: n, sub: "", full: `todos los ${["lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos"][wd]}`,
+        on: (s) => raidWeekOn(cal, wd, s), set: (s, v) => raidSetWeek(cal, wd, s, v), past: () => false, hint: () => "" }))
+      : days.map((d) => ({ name: RAID_DAYS[(d.getDay() + 6) % 7], sub: String(d.getDate()), full: d.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" }),
+        on: (s) => raidOn(cal, d, s), set: (s, v) => raidSetDay(cal, d, s, v),
+        past: (s) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), s + 2) <= new Date(), hint: (s) => expected[`${isoDay(d)}/${s}`] || "" }));
+    const change = (fn) => () => { fn(); dirty = true; draw(); };
+    const label = (s) => (s === 22 ? "22–23:30" : `${String(s).padStart(2, "0")}–${s + 2}`);
+    const grid = h("div", { class: "rgrid" }, h("span", null, ""), ...cols.map((c) => {
+      const free = RAID_SLOTS.filter((s) => !c.past(s)), all = free.every((s) => c.on(s));
+      return h("button", { class: "rd", type: "button", title: `${all ? "Quitar" : "Permitir"} el día entero: ${c.full}`, onclick: change(() => free.forEach((s) => c.set(s, !all))) },
+        c.name, c.sub ? h("br") : "", c.sub);
+    }));
+    for (const s of RAID_SLOTS) {
+      grid.append(h("span", { class: "rh" }, label(s)));
+      for (const c of cols) {
+        const on = c.on(s), b = h("button", { class: "rs", type: "button", "aria-pressed": String(on), "aria-label": `${c.full}, de ${label(s)}: ${on ? "puede jugar" : "no juega"}`,
+          onclick: change(() => c.set(s, !on)) }, on ? c.hint(s) : "");
+        b.disabled = c.past(s); grid.append(b);
+      }
+    }
+    const mode = (w, text) => h("button", { class: "btn", type: "button", "aria-pressed": String(week === w), onclick: () => { week = w; draw(); } }, text);
+    save.disabled = !dirty;
+    if (dirty) say.textContent = "Cambios sin guardar.";
+    body.replaceChildren(h("h2", { id: "raid-title" }, "Calendario de Raid"),
+      h("p", null, week ? "Lo que se repite todas las semanas. Los cambios de un día concreto mandan sobre esto."
+        : "Verde: puede jugar. ✕: no juega ni se enciende solo. Las horas son aproximadas. Pulsa una franja, o el día para quitarlo entero."),
+      h("div", { class: "rmode" }, mode(false, "Próximos 7 días"), mode(true, "Todas las semanas")), grid,
+      say, h("div", { class: "row" }, h("span", { class: "spacer" }), close, save));
+  };
+  say.textContent = raid.espera ? `Ahora espera: ${raid.espera}.` : "";
+  draw();
 }
 function openReport(name, text) {
   const dlg = $("view-dlg");
