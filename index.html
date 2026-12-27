@@ -2709,6 +2709,11 @@ const RAID_MODS = [
   ["mina", "Mina de gemas", 0, "La desbloquea y la mejora con gemas."],
   ["coleccion", "Ampliar la colección", 0, "Compra más sitio para campeones con plata."],
 ];
+// Las demás cuentas (raidbot/cuentas.py): una sesión al día, y solo estos módulos y niveles; el primero es el de serie. El bot no acepta otros.
+const RAID_ROUTINE = { arena: ["misiones", "no"], campana: ["misiones", "no"], mazmorras: ["si", "no"], portal: ["no", "misiones"], mercado: ["no", "misiones"] };
+const RAID_ROUTINE_HINTS = { arena: "Los combates que piden las misiones, con el equipo que tengas puesto.", campana: "Los combates que piden las misiones, con el equipo que tengas puesto.",
+  portal: "Abre los fragmentos misteriosos que pide la misión diaria.", mercado: "Compra con plata lo que pide la misión. No desbloquea casillas." };
+const raidRoutineClean = (o) => Object.fromEntries(Object.entries(RAID_ROUTINE).filter(([m, v]) => o && v.indexOf(o[m]) > 0).map(([m]) => [m, o[m]]));
 const RAID_PRESETS = { "Todo": () => ({}),
   "Solo misiones y pases": () => Object.fromEntries(RAID_MODS.filter(([m]) => !["mazmorras", "pases", "mejora"].includes(m)).map(([m, , mis]) => [m, mis ? "misiones" : "no"])) };
 const raidModsClean = (o) => Object.fromEntries(RAID_MODS.filter(([m, , mis]) => o && (o[m] === "no" || (mis && o[m] === "misiones"))).map(([m]) => [m, o[m]]));
@@ -2726,17 +2731,34 @@ async function openRaidMods() {
   const always = raidModsClean(file.data.modulos);
   let one = file.data.una_vez && !used ? { id: file.data.una_vez.id, modulos: raidModsClean(file.data.una_vez.modulos) } : null;
   let up = typeof file.data.subir === "string" ? file.data.subir : "", once = !!one, dirty = false;
+  const others = (raid.cuentas || []).filter((c) => c && c.id), perAcc = { ...(file.data.cuentas || {}) };
+  let acc = null;                          // null: la principal
   const cand = raid.candidatos || {}, all = cand.campeones || [], tips = (cand.recomendados || []).filter((n) => all.some((c) => c.nombre === n));
   const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
     save.disabled = true; say.textContent = "Guardando…";
     try {
-      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, { modulos: always, ...(one ? { una_vez: one } : {}), ...(up ? { subir: up } : {}) }, "Módulos de Raid (desde el tablero)");
+      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, { modulos: always, ...(Object.keys(perAcc).length ? { cuentas: perAcc } : {}), ...(one ? { una_vez: one } : {}), ...(up ? { subir: up } : {}) }, "Módulos de Raid (desde el tablero)");
       dirty = false; say.textContent = "Guardado. Vale desde la próxima sesión; la que esté en marcha acaba como empezó.";
     } catch (e) { say.textContent = e.message; save.disabled = false; }
   } }, "Guardar");
   const draw = () => {
     const now = once ? one.modulos : always;
     const change = (fn) => () => { fn(); dirty = true; draw(); };
+    const tabs = others.length ? h("div", { class: "rmode", role: "group", "aria-label": "Cuenta" }, ...[{ id: null, nombre: "Principal" }, ...others].map((c) =>
+      h("button", { class: "btn", type: "button", "data-acc": c.id || "", "aria-pressed": String(acc === c.id), onclick: () => { acc = c.id; draw(); } }, c.nombre || c.id))) : "";
+    save.disabled = !dirty;
+    if (dirty) say.textContent = "Cambios sin guardar.";
+    if (acc) {
+      const mine = raidRoutineClean((perAcc[acc] || {}).modulos);
+      body.replaceChildren(h("h2", { id: "raid-title" }, "Módulos de Raid"), tabs,
+        h("p", null, "Juega una sesión al día para las misiones y cobra los premios. No usa la Taberna, ni vende, ni equipa, ni mejora objetos."),
+        ...RAID_MODS.filter(([m]) => RAID_ROUTINE[m]).map(([m, name, , hint]) => h("div", { class: "rmod", role: "group", "aria-label": name },
+          h("div", null, h("b", null, name), h("small", null, RAID_ROUTINE_HINTS[m] || hint)),
+          h("div", { class: "rmode" }, ...["si", "misiones", "no"].filter((v) => RAID_ROUTINE[m].includes(v)).map((v) => h("button", { class: "btn", type: "button", "data-mod": `${m}/${v}`,
+            "aria-pressed": String((mine[m] || RAID_ROUTINE[m][0]) === v), onclick: change(() => { perAcc[acc] = { modulos: raidRoutineClean({ ...mine, [m]: v }) }; }) }, RAID_LEVELS[v]))))),
+        say, h("div", { class: "row" }, h("span", { class: "spacer" }), close, save));
+      return;
+    }
     const put = (vals) => { if (once) one = { id: Date.now(), modulos: vals }; else { Object.keys(always).forEach((k) => delete always[k]); Object.assign(always, vals); } };
     const mode = (o, text) => h("button", { class: "btn", type: "button", "aria-pressed": String(once === o), onclick: () => {
       if (o && !one) { one = { id: Date.now(), modulos: { ...always } }; dirty = true; }
@@ -2748,14 +2770,12 @@ async function openRaidMods() {
       h("div", { class: "rmode" }, ...(mis ? ["si", "misiones", "no"] : ["si", "no"]).map((v) => h("button", { class: "btn", type: "button", "data-mod": `${m}/${v}`,
         "aria-pressed": String((now[m] || "si") === v), onclick: change(() => put(raidModsClean({ ...now, [m]: v }))) }, RAID_LEVELS[v])))));
     const opt = (n) => { const c = all.find((x) => x.nombre === n); return h("option", { value: n }, c ? `${n} (rango ${c.rango}, nivel ${c.nivel})` : n); };
-    const others = all.map((c) => c.nombre).filter((n) => !tips.includes(n));
-    if (up && !tips.includes(up) && !others.includes(up)) others.unshift(up);
+    const rest = all.map((c) => c.nombre).filter((n) => !tips.includes(n));
+    if (up && !tips.includes(up) && !rest.includes(up)) rest.unshift(up);
     const pick = h("select", { id: "raid-up", onchange: (e) => { up = e.target.value; dirty = true; draw(); } }, h("option", { value: "" }, "A nadie: sigue el orden de siempre"),
-      tips.length ? h("optgroup", { label: "Recomendados por el bot" }, ...tips.map(opt)) : "", others.length ? h("optgroup", { label: "Los demás" }, ...others.map(opt)) : "");
+      tips.length ? h("optgroup", { label: "Recomendados por el bot" }, ...tips.map(opt)) : "", rest.length ? h("optgroup", { label: "Los demás" }, ...rest.map(opt)) : "");
     pick.value = up;
-    save.disabled = !dirty;
-    if (dirty) say.textContent = "Cambios sin guardar.";
-    body.replaceChildren(h("h2", { id: "raid-title" }, "Módulos de Raid"),
+    body.replaceChildren(h("h2", { id: "raid-title" }, "Módulos de Raid"), tabs,
       h("div", { class: "rmode" }, mode(false, "Siempre"), mode(true, "Solo la próxima sesión"),
         once ? h("button", { class: "btn ghost", type: "button", onclick: change(() => { one = null; once = false; }) }, "Quitar lo de la próxima sesión") : ""),
       h("p", null, once ? "Se usa en la próxima sesión y después vuelve lo de «Siempre»." : "«Solo misiones» hace lo justo para las misiones diarias, semanales, mensuales y de los pases. Cobrar premios se hace siempre."),
