@@ -244,6 +244,11 @@ a{color:var(--accent)}
 .rgrid button.rs[aria-pressed="false"]{background:var(--sunken);color:var(--muted)}
 .rgrid button.rs[aria-pressed="false"]::after{content:"✕"}
 .rgrid button:disabled{opacity:.35;cursor:default}
+.rmod{display:flex;gap:6px 12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}
+.rmod>div:first-child{flex:1 1 220px}
+.rmod small{display:block;color:var(--muted);font-size:12.5px}
+.rup{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
+.rup select{flex:1 1 220px;min-width:0}
 .rcal .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .rcal .row .spacer{flex:1}
 .rcal .status{min-height:1.4em}
@@ -2572,7 +2577,8 @@ function raidSession() {
   }
   if (r.espera) items.push(h("span", { class: "uw", "data-pc": "Raid espera", title: "Raidbot no juega por ahora." }, h("span", null, `Raid espera: ${r.espera}`)));
   if (r.servicio && r.repo) items.push(h("span", { class: "uw", "data-pc": "Calendario" },
-    h("button", { class: "btn ghost", type: "button", title: "Ver las próximas sesiones de Raid y elegir cuándo puede jugar", onclick: openRaidCal }, "📅 Calendario de Raid")));
+    h("button", { class: "btn ghost", type: "button", title: "Ver las próximas sesiones de Raid y elegir cuándo puede jugar", onclick: openRaidCal }, "📅 Calendario de Raid"),
+    h("button", { class: "btn ghost", type: "button", title: "Elegir qué hace el bot de Raid y pedirle que suba a un campeón", onclick: openRaidMods }, "🧩 Módulos de Raid")));
   return items.length ? h("span", { class: "ug", "data-g": "raid" }, ...items) : null;
 }
 /* ---------- calendario de Raid ----------
@@ -2596,28 +2602,34 @@ function raidSetDay(cal, day, slot, on) {
   if (raidWeekOn(cal, (day.getDay() + 6) % 7, slot) === on) delete o[slot]; else o[slot] = on;
   if (Object.keys(o).length) cal.dias[key] = o; else delete cal.dias[key];
 }
+async function raidRead(repo, file) {      // archivo de la rama «horario»: {sha, data}; {null, {}} si aún no existe
+  const r = await gh("GET", `${repo}/contents/${file}?ref=${RAID_BRANCH}`);
+  if (r.status === 404) return { sha: null, data: {} };
+  if (!r.ok) throw new Error(`GitHub respondió con el error ${r.status} al leer lo guardado.`);
+  return { sha: r.data.sha, data: JSON.parse(b64ToText(r.data.content)) || {} };
+}
 async function raidLoad(repo) {
-  const r = await gh("GET", `${repo}/contents/${RAID_FILE}?ref=${RAID_BRANCH}`);
-  if (r.status === 404) return { sha: null, cal: { semana: {}, dias: {} } };
-  if (!r.ok) throw new Error(`GitHub respondió con el error ${r.status} al leer el calendario.`);
-  const c = JSON.parse(b64ToText(r.data.content));
-  return { sha: r.data.sha, cal: { semana: c.semana || {}, dias: c.dias || {} } };
+  const { sha, data: c } = await raidRead(repo, RAID_FILE);
+  return { sha, cal: { semana: c.semana || {}, dias: c.dias || {} } };
 }
 async function raidSave(repo, sha, cal) {
   const hoy = isoDay(new Date());
   const dias = Object.fromEntries(Object.entries(cal.dias).filter(([d]) => d >= hoy).sort());
-  const put = () => gh("PUT", `${repo}/contents/${RAID_FILE}`, { message: "Calendario de Raid (desde el tablero)",
-    content: textToB64(JSON.stringify({ semana: cal.semana, dias }, null, 1) + "\n"), branch: RAID_BRANCH, ...(sha ? { sha } : {}) });
+  return raidWrite(repo, RAID_FILE, sha, { semana: cal.semana, dias }, "Calendario de Raid (desde el tablero)");
+}
+async function raidWrite(repo, file, sha, data, message) {
+  const put = () => gh("PUT", `${repo}/contents/${file}`, { message,
+    content: textToB64(JSON.stringify(data, null, 1) + "\n"), branch: RAID_BRANCH, ...(sha ? { sha } : {}) });
   let r = await put();
   if (!sha && (r.status === 404 || r.status === 422)) {      // la rama aún no existe: se crea desde la principal
     const info = await gh("GET", repo);
     const base = info.ok ? await gh("GET", `${repo}/git/ref/heads/${encodeURIComponent(info.data.default_branch || "main")}`) : info;
-    if (!base.ok || !base.data.object) throw new Error(`GitHub respondió con el error ${base.status} al preparar el calendario.`);
+    if (!base.ok || !base.data.object) throw new Error(`GitHub respondió con el error ${base.status} al preparar la rama.`);
     const made = await gh("POST", `${repo}/git/refs`, { ref: `refs/heads/${RAID_BRANCH}`, sha: base.data.object.sha });
-    if (!made.ok && made.status !== 422) throw new Error(`GitHub respondió con el error ${made.status} al crear la rama del calendario.`);
+    if (!made.ok && made.status !== 422) throw new Error(`GitHub respondió con el error ${made.status} al crear la rama.`);
     r = await put();
   }
-  if (r.status === 409 || r.status === 422) throw new Error("El calendario cambió en otro sitio. Ciérralo y vuelve a abrirlo.");
+  if (r.status === 409 || r.status === 422) throw new Error("Se ha cambiado desde otro sitio. Cierra esta ventana y vuelve a abrirla.");
   if (r.status === 403 || r.status === 404) throw new Error("El token no puede escribir en el repo de Raid («Contents: Read and write»).");
   if (!r.ok) throw new Error(`GitHub respondió con el error ${r.status} al guardar.`);
   return r.data.content ? r.data.content.sha : null;
@@ -2676,6 +2688,85 @@ async function openRaidCal() {
       say, h("div", { class: "row" }, h("span", { class: "spacer" }), close, save));
   };
   say.textContent = raid.espera ? `Ahora espera: ${raid.espera}.` : "";
+  draw();
+}
+/* ---------- módulos de Raid ----------
+   Qué hace el bot: modulos.json, en la misma rama que el calendario. modulos: lo que no está en «si»; una_vez: elección para una sola sesión (el bot
+   recuerda el id que ya usó); subir: campeón que se pide llevar a nivel 60. Los nombres y niveles son los de raidbot/modulos.py. */
+const RAID_MODS_FILE = "modulos.json";
+const RAID_LEVELS = { si: "Sí", misiones: "Solo misiones", no: "No" };
+const RAID_MODS = [
+  ["arena", "Arena", 1, "Gasta las fichas de Arena."],
+  ["campana", "Campaña", 1, "Gasta la energía y sube de nivel a los campeones."],
+  ["taberna", "Taberna", 1, "Sube campeones de rango. Gasta campeones de comida."],
+  ["portal", "Portal", 1, "Abre fragmentos misteriosos cuando hace falta comida."],
+  ["mercado", "Mercado", 1, "Compra fragmentos y comida con plata y desbloquea casillas, también con gemas."],
+  ["mazmorras", "Mazmorras", 0, "Solo entra cuando lo pide una misión."],
+  ["pases", "Misiones de los pases", 0, "Gasta la plata y mejora las piezas que piden los pases. Los premios gratis se cobran siempre."],
+  ["mejora", "Mejorar objetos", 0, "Solo mejora cuando lo pide una misión o un pase."],
+  ["venta", "Vender objetos malos", 0, "Vende los que no sirven."],
+  ["equipo", "Equipar a Kael", 0, "Le pone las mejores piezas."],
+  ["mina", "Mina de gemas", 0, "La desbloquea y la mejora con gemas."],
+  ["coleccion", "Ampliar la colección", 0, "Compra más sitio para campeones con plata."],
+];
+const RAID_PRESETS = { "Todo": () => ({}),
+  "Solo misiones y pases": () => Object.fromEntries(RAID_MODS.filter(([m]) => !["mazmorras", "pases", "mejora"].includes(m)).map(([m, , mis]) => [m, mis ? "misiones" : "no"])) };
+const raidModsClean = (o) => Object.fromEntries(RAID_MODS.filter(([m, , mis]) => o && (o[m] === "no" || (mis && o[m] === "misiones"))).map(([m]) => [m, o[m]]));
+async function openRaidMods() {
+  const dlg = $("raid-dlg"), raid = state.live.raid, repo = raid.repo;
+  const say = h("span", { class: "status", role: "status" }, "Cargando…"), body = h("div", { class: "rcal" });
+  const close = h("button", { class: "btn", type: "button", onclick: () => dlg.close() }, "Cerrar");
+  dlg.onclose = () => { dlg.replaceChildren(); dlg.onclose = null; };
+  body.append(h("h2", { id: "raid-title" }, "Módulos de Raid"), say, h("div", { class: "row" }, close));
+  dlg.replaceChildren(body);
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  let file;
+  try { file = await raidRead(repo, RAID_MODS_FILE); } catch (e) { say.textContent = e.message; return; }
+  const used = file.data.una_vez && file.data.una_vez.id === raid.una_vez_usada;
+  const always = raidModsClean(file.data.modulos);
+  let one = file.data.una_vez && !used ? { id: file.data.una_vez.id, modulos: raidModsClean(file.data.una_vez.modulos) } : null;
+  let up = typeof file.data.subir === "string" ? file.data.subir : "", once = !!one, dirty = false;
+  const cand = raid.candidatos || {}, all = cand.campeones || [], tips = (cand.recomendados || []).filter((n) => all.some((c) => c.nombre === n));
+  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    save.disabled = true; say.textContent = "Guardando…";
+    try {
+      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, { modulos: always, ...(one ? { una_vez: one } : {}), ...(up ? { subir: up } : {}) }, "Módulos de Raid (desde el tablero)");
+      dirty = false; say.textContent = "Guardado. Vale desde la próxima sesión; la que esté en marcha acaba como empezó.";
+    } catch (e) { say.textContent = e.message; save.disabled = false; }
+  } }, "Guardar");
+  const draw = () => {
+    const now = once ? one.modulos : always;
+    const change = (fn) => () => { fn(); dirty = true; draw(); };
+    const put = (vals) => { if (once) one = { id: Date.now(), modulos: vals }; else { Object.keys(always).forEach((k) => delete always[k]); Object.assign(always, vals); } };
+    const mode = (o, text) => h("button", { class: "btn", type: "button", "aria-pressed": String(once === o), onclick: () => {
+      if (o && !one) { one = { id: Date.now(), modulos: { ...always } }; dirty = true; }
+      once = o; draw();
+    } }, text);
+    const same = (v) => JSON.stringify(raidModsClean(v)) === JSON.stringify(raidModsClean(now));
+    const rows = RAID_MODS.map(([m, name, mis, hint]) => h("div", { class: "rmod", role: "group", "aria-label": name },
+      h("div", null, h("b", null, name), h("small", null, hint)),
+      h("div", { class: "rmode" }, ...(mis ? ["si", "misiones", "no"] : ["si", "no"]).map((v) => h("button", { class: "btn", type: "button", "data-mod": `${m}/${v}`,
+        "aria-pressed": String((now[m] || "si") === v), onclick: change(() => put(raidModsClean({ ...now, [m]: v }))) }, RAID_LEVELS[v])))));
+    const opt = (n) => { const c = all.find((x) => x.nombre === n); return h("option", { value: n }, c ? `${n} (rango ${c.rango}, nivel ${c.nivel})` : n); };
+    const others = all.map((c) => c.nombre).filter((n) => !tips.includes(n));
+    if (up && !tips.includes(up) && !others.includes(up)) others.unshift(up);
+    const pick = h("select", { id: "raid-up", onchange: (e) => { up = e.target.value; dirty = true; draw(); } }, h("option", { value: "" }, "A nadie: sigue el orden de siempre"),
+      tips.length ? h("optgroup", { label: "Recomendados por el bot" }, ...tips.map(opt)) : "", others.length ? h("optgroup", { label: "Los demás" }, ...others.map(opt)) : "");
+    pick.value = up;
+    save.disabled = !dirty;
+    if (dirty) say.textContent = "Cambios sin guardar.";
+    body.replaceChildren(h("h2", { id: "raid-title" }, "Módulos de Raid"),
+      h("div", { class: "rmode" }, mode(false, "Siempre"), mode(true, "Solo la próxima sesión"),
+        once ? h("button", { class: "btn ghost", type: "button", onclick: change(() => { one = null; once = false; }) }, "Quitar lo de la próxima sesión") : ""),
+      h("p", null, once ? "Se usa en la próxima sesión y después vuelve lo de «Siempre»." : "«Solo misiones» hace lo justo para las misiones diarias, semanales, mensuales y de los pases. Cobrar premios se hace siempre."),
+      h("div", { class: "rmode" }, ...Object.entries(RAID_PRESETS).map(([n, f]) => h("button", { class: "btn", type: "button", "data-preset": n, "aria-pressed": String(same(f())), onclick: change(() => put(f())) }, n))),
+      ...rows,
+      h("label", { class: "rup" }, h("b", null, "Conseguir comida y subir a nivel 60 a"), pick),
+      h("p", null, up ? `${up} pasa por delante de todos. La Taberna, la Campaña y el Portal se encienden hasta que llegue, aunque aquí estén apagados${one ? "; en la próxima sesión manda lo elegido solo para ella" : ""}.`
+        : all.length ? "Se puede pedir uno cada vez." : "La lista de campeones sale después de la próxima sesión."),
+      say, h("div", { class: "row" }, h("span", { class: "spacer" }), close, save));
+  };
+  say.textContent = "";
   draw();
 }
 function openReport(name, text) {
