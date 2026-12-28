@@ -2748,8 +2748,9 @@ const RAID_ROUTINE = { arena: ["misiones", "no"], campana: ["misiones", "no"], m
 const RAID_ROUTINE_HINTS = { arena: "Los combates que piden las misiones, con el equipo que tengas puesto.", campana: "Los combates que piden las misiones, con el equipo que tengas puesto.",
   portal: "Abre los fragmentos misteriosos que pide la misión diaria.", mercado: "Compra con plata lo que pide la misión. No desbloquea casillas." };
 const raidRoutineClean = (o) => Object.fromEntries(Object.entries(RAID_ROUTINE).filter(([m, v]) => o && v.indexOf(o[m]) > 0).map(([m]) => [m, o[m]]));
+// La Taberna no se limita en ninguna: subir comida de rango va siempre (usuario, 28/12).
 const RAID_PRESETS = { "Todo": () => ({}),
-  "Solo misiones y pases": () => Object.fromEntries(RAID_MODS.filter(([m]) => !["mazmorras", "pases", "mejora"].includes(m)).map(([m, , mis]) => [m, mis ? "misiones" : "no"])),
+  "Solo misiones y pases": () => Object.fromEntries(RAID_MODS.filter(([m]) => !["taberna", "mazmorras", "pases", "mejora"].includes(m)).map(([m, , mis]) => [m, mis ? "misiones" : "no"])),
   "Misiones y energía": () => { const o = RAID_PRESETS["Solo misiones y pases"](); delete o.campana; return o; } };
 const RAID_SHORT = { "Todo": "Todo", "Solo misiones y pases": "Mis", "Misiones y energía": "M+E", "A medida": "Med" };        // caben en una celda del calendario
 const raidPresetOf = (mods) => Object.keys(RAID_PRESETS).find((n) => JSON.stringify(raidModsClean(RAID_PRESETS[n]())) === JSON.stringify(raidModsClean(mods))) || "";
