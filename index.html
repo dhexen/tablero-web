@@ -243,6 +243,8 @@ a{color:var(--accent)}
 .rgrid button.rs[aria-pressed="true"]{background:color-mix(in srgb,var(--s-hecho) 22%,var(--surface));border-color:color-mix(in srgb,var(--s-hecho) 45%,var(--line))}
 .rgrid button.rs[aria-pressed="false"]{background:var(--sunken);color:var(--muted)}
 .rgrid button.rs[aria-pressed="false"]::after{content:"✕"}
+.rgrid button.rs[data-does]{background:color-mix(in srgb,var(--accent) 20%,var(--surface));border-color:color-mix(in srgb,var(--accent) 55%,var(--line));font-size:11px;line-height:1.2}
+.rcal .rlab{align-self:center;color:var(--muted);font-size:13px}
 .rgrid button:disabled{opacity:.35;cursor:default}
 .rmod{display:flex;gap:6px 12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}
 .rmod>div:first-child{flex:1 1 220px}
@@ -2583,7 +2585,8 @@ function raidSession() {
 }
 /* ---------- calendario de Raid ----------
    Franjas de 2 h en las que raidbot puede jugar. Se guardan en horario.json, en la rama «horario» del repo de Raid (no lanza pruebas); el
-   portátil la descarga cada minuto. semana: franjas quitadas de cada día (0 = lunes). dias: cambios de una fecha, que mandan. */
+   portátil la descarga cada minuto. semana: franjas quitadas de cada día (0 = lunes). dias: cambios de una fecha, que mandan.
+   hace.semana y hace.dias: módulos de la sesión de una franja ({} = todo; null en un día = lo de siempre, aunque la semana diga otra cosa). */
 const RAID_SLOTS = [8, 10, 12, 14, 16, 18, 20, 22], RAID_FILE = "horario.json", RAID_BRANCH = "horario";
 const RAID_DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -2602,6 +2605,21 @@ function raidSetDay(cal, day, slot, on) {
   if (raidWeekOn(cal, (day.getDay() + 6) % 7, slot) === on) delete o[slot]; else o[slot] = on;
   if (Object.keys(o).length) cal.dias[key] = o; else delete cal.dias[key];
 }
+const raidWeekDoes = (cal, wd, slot) => (cal.hace.semana[wd] || {})[slot] || null;
+function raidDoes(cal, day, slot) {
+  const o = cal.hace.dias[isoDay(day)];
+  return o && String(slot) in o ? o[slot] : raidWeekDoes(cal, (day.getDay() + 6) % 7, slot);
+}
+function raidPut(map, key, slot, v) {         // v undefined: se quita
+  const o = { ...(map[key] || {}) };
+  if (v === undefined) delete o[slot]; else o[slot] = v;
+  if (Object.keys(o).length) map[key] = o; else delete map[key];
+}
+const raidSetWeekDoes = (cal, wd, slot, mods) => raidPut(cal.hace.semana, wd, slot, mods || undefined);
+function raidSetDayDoes(cal, day, slot, mods) {
+  const week = raidWeekDoes(cal, (day.getDay() + 6) % 7, slot);
+  raidPut(cal.hace.dias, isoDay(day), slot, JSON.stringify(week) === JSON.stringify(mods) ? undefined : mods);
+}
 async function raidRead(repo, file) {      // archivo de la rama «horario»: {sha, data}; {null, {}} si aún no existe
   const r = await gh("GET", `${repo}/contents/${file}?ref=${RAID_BRANCH}`);
   if (r.status === 404) return { sha: null, data: {} };
@@ -2610,12 +2628,13 @@ async function raidRead(repo, file) {      // archivo de la rama «horario»: {s
 }
 async function raidLoad(repo) {
   const { sha, data: c } = await raidRead(repo, RAID_FILE);
-  return { sha, cal: { semana: c.semana || {}, dias: c.dias || {} } };
+  return { sha, cal: { semana: c.semana || {}, dias: c.dias || {}, hace: { semana: (c.hace || {}).semana || {}, dias: (c.hace || {}).dias || {} } } };
 }
 async function raidSave(repo, sha, cal) {
   const hoy = isoDay(new Date());
-  const dias = Object.fromEntries(Object.entries(cal.dias).filter(([d]) => d >= hoy).sort());
-  return raidWrite(repo, RAID_FILE, sha, { semana: cal.semana, dias }, "Calendario de Raid (desde el tablero)");
+  const next = (o) => Object.fromEntries(Object.entries(o).filter(([d]) => d >= hoy).sort());
+  const dias = next(cal.dias), hace = { semana: cal.hace.semana, dias: next(cal.hace.dias) };
+  return raidWrite(repo, RAID_FILE, sha, { semana: cal.semana, dias, ...(Object.keys(hace.semana).length || Object.keys(hace.dias).length ? { hace } : {}) }, "Calendario de Raid (desde el tablero)");
 }
 async function raidWrite(repo, file, sha, data, message) {
   const put = () => gh("PUT", `${repo}/contents/${file}`, { message,
@@ -2651,7 +2670,8 @@ async function openRaidCal() {
     const d = new Date(iso), key = `${isoDay(d)}/${d.getHours() - d.getHours() % 2}`;
     if (!isNaN(d) && !expected[key]) expected[key] = d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
   }
-  let week = false, dirty = false;
+  let week = false, dirty = false, brush = "";         // brush: "" = jugar o no; si no, lo que se pone en la franja que se pulsa
+  let custom = [...Object.values(cal.hace.dias), ...Object.values(cal.hace.semana)].flatMap((o) => Object.values(o)).find((m) => m && !raidPresetOf(m)) || {};
   const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
     save.disabled = true; say.textContent = "Guardando…";
     try { data.sha = await raidSave(repo, data.sha, cal); dirty = false; say.textContent = "Guardado. El portátil lo aplica en un par de minutos si está encendido; si no, al encenderse."; }
@@ -2659,22 +2679,31 @@ async function openRaidCal() {
   } }, "Guardar");
   const draw = () => {
     const cols = week ? RAID_DAYS.map((n, wd) => ({ name: n, sub: "", full: `todos los ${["lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos"][wd]}`,
-        on: (s) => raidWeekOn(cal, wd, s), set: (s, v) => raidSetWeek(cal, wd, s, v), past: () => false, hint: () => "" }))
+        on: (s) => raidWeekOn(cal, wd, s), set: (s, v) => raidSetWeek(cal, wd, s, v),
+        does: (s) => raidWeekDoes(cal, wd, s), put: (s, m) => raidSetWeekDoes(cal, wd, s, m), past: () => false, hint: () => "" }))
       : days.map((d) => ({ name: RAID_DAYS[(d.getDay() + 6) % 7], sub: String(d.getDate()), full: d.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" }),
-        on: (s) => raidOn(cal, d, s), set: (s, v) => raidSetDay(cal, d, s, v),
+        on: (s) => raidOn(cal, d, s), set: (s, v) => raidSetDay(cal, d, s, v), does: (s) => raidDoes(cal, d, s), put: (s, m) => raidSetDayDoes(cal, d, s, m),
         past: (s) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), s + 2) <= new Date(), hint: (s) => expected[`${isoDay(d)}/${s}`] || "" }));
     const change = (fn) => () => { fn(); dirty = true; draw(); };
     const label = (s) => (s === 22 ? "22–23:30" : `${String(s).padStart(2, "0")}–${s + 2}`);
+    const mods = brush === "A medida" ? raidModsClean(custom) : brush ? raidModsClean(RAID_PRESETS[brush]()) : null;
+    const has = (c, s) => c.on(s) && JSON.stringify(c.does(s) && raidModsClean(c.does(s))) === JSON.stringify(mods);
+    const paint = (c, slots) => {         // otra pulsación con lo mismo lo quita
+      if (!brush) { const all = slots.every((s) => c.on(s)); slots.forEach((s) => c.set(s, !all)); return; }
+      const undo = slots.every((s) => has(c, s));
+      slots.forEach((s) => { c.set(s, true); c.put(s, undo ? null : { ...mods }); });
+    };
     const grid = h("div", { class: "rgrid" }, h("span", null, ""), ...cols.map((c) => {
       const free = RAID_SLOTS.filter((s) => !c.past(s)), all = free.every((s) => c.on(s));
-      return h("button", { class: "rd", type: "button", title: `${all ? "Quitar" : "Permitir"} el día entero: ${c.full}`, onclick: change(() => free.forEach((s) => c.set(s, !all))) },
+      return h("button", { class: "rd", type: "button", title: `${brush ? `Poner «${brush}» en` : all ? "Quitar" : "Permitir"} el día entero: ${c.full}`, onclick: change(() => paint(c, free)) },
         c.name, c.sub ? h("br") : "", c.sub);
     }));
     for (const s of RAID_SLOTS) {
       grid.append(h("span", { class: "rh" }, label(s)));
       for (const c of cols) {
-        const on = c.on(s), b = h("button", { class: "rs", type: "button", "aria-pressed": String(on), "aria-label": `${c.full}, de ${label(s)}: ${on ? "puede jugar" : "no juega"}`,
-          onclick: change(() => c.set(s, !on)) }, on ? c.hint(s) : "");
+        const on = c.on(s), does = on && c.does(s), name = does ? raidPresetOf(does) || "A medida" : "", what = on ? (name ? `juega: ${name}` : "puede jugar") : "no juega";
+        const b = h("button", { class: "rs", type: "button", "aria-pressed": String(on), "aria-label": `${c.full}, de ${label(s)}: ${what}`, title: what, ...(name ? { "data-does": name } : {}),
+          onclick: change(() => paint(c, [s])) }, name ? h("b", null, RAID_SHORT[name]) : "", name && c.hint(s) ? h("br") : "", on ? c.hint(s) : "");
         b.disabled = c.past(s); grid.append(b);
       }
     }
@@ -2683,8 +2712,13 @@ async function openRaidCal() {
     if (dirty) say.textContent = "Cambios sin guardar.";
     body.replaceChildren(h("h2", { id: "raid-title" }, "Calendario de Raid"),
       h("p", null, week ? "Lo que se repite todas las semanas. Los cambios de un día concreto mandan sobre esto."
-        : "Verde: puede jugar. ✕: no juega ni se enciende solo. Las horas son aproximadas. Pulsa una franja, o el día para quitarlo entero."),
-      h("div", { class: "rmode" }, mode(false, "Próximos 7 días"), mode(true, "Todas las semanas")), grid,
+        : "Verde: puede jugar. ✕: no juega ni se enciende solo. Las horas son aproximadas."),
+      h("div", { class: "rmode" }, mode(false, "Próximos 7 días"), mode(true, "Todas las semanas")),
+      h("div", { class: "rmode", role: "group", "aria-label": "Qué poner al pulsar una franja" }, h("span", { class: "rlab" }, "Al pulsar, poner:"), ...["", ...Object.keys(RAID_PRESETS), "A medida"].map((n) =>
+        h("button", { class: "btn", type: "button", "data-brush": n, "aria-pressed": String(brush === n), onclick: () => { brush = n; draw(); } }, n ? (n === RAID_SHORT[n] ? n : `${n} (${RAID_SHORT[n]})`) : "Jugar o no"))),
+      h("p", null, brush ? "Pulsa las franjas, o un día entero. Otra pulsación con lo mismo lo quita. Cada franja marcada así tiene siempre su sesión, aunque quede poca energía."
+        : "Pulsa una franja, o un día entero. Las que no llevan nombre juegan cuando se llena la energía y hacen lo elegido en «Módulos de Raid»."),
+      ...(brush === "A medida" ? raidModRows(custom, (v) => { custom = v; draw(); }) : []), grid,
       say, h("div", { class: "row" }, h("span", { class: "spacer" }), close, save));
   };
   say.textContent = raid.espera ? `Ahora espera: ${raid.espera}.` : "";
@@ -2715,7 +2749,14 @@ const RAID_ROUTINE_HINTS = { arena: "Los combates que piden las misiones, con el
   portal: "Abre los fragmentos misteriosos que pide la misión diaria.", mercado: "Compra con plata lo que pide la misión. No desbloquea casillas." };
 const raidRoutineClean = (o) => Object.fromEntries(Object.entries(RAID_ROUTINE).filter(([m, v]) => o && v.indexOf(o[m]) > 0).map(([m]) => [m, o[m]]));
 const RAID_PRESETS = { "Todo": () => ({}),
-  "Solo misiones y pases": () => Object.fromEntries(RAID_MODS.filter(([m]) => !["mazmorras", "pases", "mejora"].includes(m)).map(([m, , mis]) => [m, mis ? "misiones" : "no"])) };
+  "Solo misiones y pases": () => Object.fromEntries(RAID_MODS.filter(([m]) => !["mazmorras", "pases", "mejora"].includes(m)).map(([m, , mis]) => [m, mis ? "misiones" : "no"])),
+  "Misiones y energía": () => { const o = RAID_PRESETS["Solo misiones y pases"](); delete o.campana; return o; } };
+const RAID_SHORT = { "Todo": "Todo", "Solo misiones y pases": "Mis", "Misiones y energía": "M+E", "A medida": "Med" };        // caben en una celda del calendario
+const raidPresetOf = (mods) => Object.keys(RAID_PRESETS).find((n) => JSON.stringify(raidModsClean(RAID_PRESETS[n]())) === JSON.stringify(raidModsClean(mods))) || "";
+const raidModRows = (now, set) => RAID_MODS.map(([m, name, mis, hint]) => h("div", { class: "rmod", role: "group", "aria-label": name },
+  h("div", null, h("b", null, name), h("small", null, hint)),
+  h("div", { class: "rmode" }, ...(mis ? ["si", "misiones", "no"] : ["si", "no"]).map((v) => h("button", { class: "btn", type: "button", "data-mod": `${m}/${v}`,
+    "aria-pressed": String((now[m] || "si") === v), onclick: () => set(raidModsClean({ ...now, [m]: v })) }, RAID_LEVELS[v])))));
 const raidModsClean = (o) => Object.fromEntries(RAID_MODS.filter(([m, , mis]) => o && (o[m] === "no" || (mis && o[m] === "misiones"))).map(([m]) => [m, o[m]]));
 async function openRaidMods() {
   const dlg = $("raid-dlg"), raid = state.live.raid, repo = raid.repo;
@@ -2765,10 +2806,7 @@ async function openRaidMods() {
       once = o; draw();
     } }, text);
     const same = (v) => JSON.stringify(raidModsClean(v)) === JSON.stringify(raidModsClean(now));
-    const rows = RAID_MODS.map(([m, name, mis, hint]) => h("div", { class: "rmod", role: "group", "aria-label": name },
-      h("div", null, h("b", null, name), h("small", null, hint)),
-      h("div", { class: "rmode" }, ...(mis ? ["si", "misiones", "no"] : ["si", "no"]).map((v) => h("button", { class: "btn", type: "button", "data-mod": `${m}/${v}`,
-        "aria-pressed": String((now[m] || "si") === v), onclick: change(() => put(raidModsClean({ ...now, [m]: v }))) }, RAID_LEVELS[v])))));
+    const rows = raidModRows(now, (v) => change(() => put(v))());
     const opt = (n) => { const c = all.find((x) => x.nombre === n); return h("option", { value: n }, c ? `${n} (rango ${c.rango}, nivel ${c.nivel})` : n); };
     const rest = all.map((c) => c.nombre).filter((n) => !tips.includes(n));
     if (up && !tips.includes(up) && !rest.includes(up)) rest.unshift(up);
@@ -2778,7 +2816,7 @@ async function openRaidMods() {
     body.replaceChildren(h("h2", { id: "raid-title" }, "Módulos de Raid"), tabs,
       h("div", { class: "rmode" }, mode(false, "Siempre"), mode(true, "Solo la próxima sesión"),
         once ? h("button", { class: "btn ghost", type: "button", onclick: change(() => { one = null; once = false; }) }, "Quitar lo de la próxima sesión") : ""),
-      h("p", null, once ? "Se usa en la próxima sesión y después vuelve lo de «Siempre»." : "«Solo misiones» hace lo justo para las misiones diarias, semanales, mensuales y de los pases. Cobrar premios se hace siempre."),
+      h("p", null, once ? "Se usa en la próxima sesión, aunque su franja del calendario diga otra cosa, y después vuelve lo de «Siempre»." : "«Solo misiones» hace lo justo para las misiones diarias, semanales, mensuales y de los pases. Cobrar premios se hace siempre. Las franjas con elección propia en el calendario hacen la suya."),
       h("div", { class: "rmode" }, ...Object.entries(RAID_PRESETS).map(([n, f]) => h("button", { class: "btn", type: "button", "data-preset": n, "aria-pressed": String(same(f())), onclick: change(() => put(f())) }, n))),
       ...rows,
       h("label", { class: "rup" }, h("b", null, "Conseguir comida y subir a nivel 60 a"), pick),
