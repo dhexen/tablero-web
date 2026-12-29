@@ -260,6 +260,33 @@ a{color:var(--accent)}
 .rcal .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .rcal .row .spacer{flex:1}
 .rcal .status{min-height:1.4em}
+/* Equipos de Raid: a pantalla completa */
+#raid-dlg.full{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;border-radius:0;padding:0;background:var(--bg)}
+.reqs{max-width:1180px;margin:0 auto;padding:0 clamp(12px,3vw,28px) 40px;display:flex;flex-direction:column;gap:16px}
+.reqs h2,.reqs h3,.reqs p{margin:0}
+.reqs h2{font-size:20px}.reqs h3{font-size:16px}
+.reqs p,.reqs small{color:var(--muted);font-size:13px}
+.reqs .rbar{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 0;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.reqs .rbar .status{flex:1 1 180px;font-size:13px;color:var(--muted)}
+.rplaces{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.rplaces button{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer}
+.rplaces button[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.rplaces .rprog{width:100%;height:5px;border-radius:3px;background:var(--sunken);overflow:hidden}
+.rplaces .rprog i{display:block;height:100%;background:var(--s-hecho)}
+.reqs section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.reqs .rhead{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.rteam{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.rslot{border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.rslot select{width:100%;min-height:36px}
+.rslot .rwarn{color:var(--warn-ink)}
+.rtags{display:flex;flex-wrap:wrap;gap:6px}
+.rtags span{font-size:12.5px;border:1px solid var(--line);border-radius:999px;padding:2px 9px}
+.rtags .ok{border-color:color-mix(in srgb,var(--s-hecho) 55%,var(--line))}
+.rtags .half{background:var(--warn-bg);color:var(--warn-ink);border-color:transparent}
+.rtags .bad{background:var(--err-bg);color:var(--err-ink);border-color:transparent}
+.rgear{margin:0;padding:0;list-style:none;font-size:12.5px;display:flex;flex-direction:column;gap:3px}
+.rgear li{display:flex;justify-content:space-between;gap:8px}
+.rgear li span:last-child{text-align:right;color:var(--muted)}
 #view-dlg{width:100vw;height:100vh;max-width:none;max-height:none;margin:0;border:0;padding:0;background:rgb(0 0 0 / .92);color:#fff}
 #view-dlg[open]{display:flex;flex-direction:column}
 #view-dlg .vbar{display:flex;align-items:center;gap:10px;padding:8px 12px}
@@ -2587,7 +2614,8 @@ function raidSession() {
   if (r.servicio && r.repo) items.push(h("span", { class: "uw", "data-pc": "Calendario" },
     h("button", { class: "btn ghost", type: "button", title: "Ver las próximas sesiones de Raid y elegir cuándo puede jugar", onclick: openRaidCal }, "📅 Calendario de Raid"),
     h("button", { class: "btn ghost", type: "button", title: "Elegir qué hace el bot de Raid", onclick: openRaidMods }, "🧩 Módulos de Raid"),
-    h("button", { class: "btn ghost", type: "button", title: "Elegir a qué campeones sube el bot, en qué orden y qué gasta en cada uno", onclick: openRaidChamps }, "🏆 Campeones de Raid")));
+    h("button", { class: "btn ghost", type: "button", title: "Elegir a qué campeones sube el bot, en qué orden y qué gasta en cada uno", onclick: openRaidChamps }, "🏆 Campeones de Raid"),
+    h("a", { class: "btn ghost", href: "#raid-equipos", title: "Ver y cambiar el equipo que va a cada mazmorra" }, "🛡️ Equipos de Raid")));
   return items.length ? h("span", { class: "ug", "data-g": "raid" }, ...items) : null;
 }
 /* ---------- calendario de Raid ----------
@@ -2780,13 +2808,13 @@ async function openRaidMods() {
   const always = raidModsClean(file.data.modulos);
   let one = file.data.una_vez && !used ? { id: file.data.una_vez.id, modulos: raidModsClean(file.data.una_vez.modulos) } : null;
   let once = !!one, dirty = false;
-  const { plan, subir } = file.data;       // son de «Campeones de Raid»: aquí se guardan como estaban
+  const { plan, subir, equipos, piezas } = file.data;       // son de «Campeones de Raid» y «Equipos de Raid»: aquí se guardan como estaban
   const others = (raid.cuentas || []).filter((c) => c && c.id), perAcc = { ...(file.data.cuentas || {}) };
   let acc = null;                          // null: la principal
   const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
     save.disabled = true; say.textContent = "Guardando…";
     try {
-      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, { modulos: always, ...(Object.keys(perAcc).length ? { cuentas: perAcc } : {}), ...(one ? { una_vez: one } : {}), ...(plan ? { plan } : {}), ...(subir ? { subir } : {}) }, "Módulos de Raid (desde el tablero)");
+      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, { modulos: always, ...(Object.keys(perAcc).length ? { cuentas: perAcc } : {}), ...(one ? { una_vez: one } : {}), ...(plan ? { plan } : {}), ...(subir ? { subir } : {}), ...(equipos ? { equipos } : {}), ...(piezas ? { piezas } : {}) }, "Módulos de Raid (desde el tablero)");
       dirty = false; say.textContent = "Guardado. Vale desde la próxima sesión; la que esté en marcha acaba como empezó.";
     } catch (e) { say.textContent = e.message; save.disabled = false; }
   } }, "Guardar");
@@ -2906,6 +2934,174 @@ async function openRaidChamps() {
   };
   say.textContent = "";
   draw();
+}
+/* ---------- equipos de Raid (#raid-equipos) ----------
+   Página completa: para cada mazmorra, lo ganado, el equipo que va, lo que cubre y el que haría la fase 20 con sus piezas. Todo lo calcula el bot
+   (raidbot/equipos_web.py; el agente lo sube a raid-equipos.json). Si el usuario cambia un equipo se guarda en la clave «equipos» de modulos.json:
+   {dragon: [{id, nombre}…]}, el primero de líder; la mazmorra que no está va en automático. Las piezas elegidas a mano son del campeón (las lleva
+   en todas partes) y van en la clave «piezas»: {Kael: {arma: id}}; el hueco que no está sigue en automático. */
+const RAID_GEAR = { arma: "Arma", casco: "Casco", escudo: "Escudo", guantes: "Guantes", peto: "Peto", botas: "Botas", anillo: "Anillo", amuleto: "Amuleto", estandarte: "Estandarte" };
+const RAID_STATS = { hp: "vida", atk: "ataque", def: "defensa", spd: "velocidad", cr: "prob. crítica", cd: "daño crítico", res: "resistencia", acc: "precisión" };
+const RAID_ORDER = ["hp", "atk", "def", "spd", "res", "acc", "cr", "cd"];
+/* Estadísticas de un campeón (a rango 6 y nivel 60) con esas piezas (a +16): lo mismo que raidopt/stats.py. */
+function raidGearStats(champ, pieces, sets) {
+  const t = [...champ.inicio], add = (list, k = 1) => { for (const [s, flat, v] of list) { const i = RAID_ORDER.indexOf(s); if (i >= 0) t[i] += k * (flat ? v : i > 3 ? v * 100 : v * champ.base[i]); } };
+  const n = {};
+  for (const p of pieces) { add(p.suma); n[p.conjunto_id] = (n[p.conjunto_id] || 0) + 1; }
+  for (const [id, c] of Object.entries(n)) if (sets[id]) add(sets[id].bonus, Math.floor(c / sets[id].piezas));
+  return Object.fromEntries(RAID_ORDER.map((s, i) => [s, Math.floor(t[i] + .5)]));
+}
+const RAID_ELEM = { magia: "magia", espiritu: "espíritu", fuerza: "fuerza", vacio: "vacío" };
+async function openRaidTeams() {
+  const dlg = $("raid-dlg"), raid = (state.live || {}).raid || {}, repo = raid.repo;
+  const say = h("span", { class: "status", role: "status" }, "Cargando…"), body = h("div", { class: "reqs" });
+  let dirty = false, bye = false;
+  const leave = () => { if (!dirty || bye) return true; bye = true; say.textContent = "Hay cambios sin guardar. Pulsa Cerrar otra vez para perderlos."; return false; };
+  const close = h("button", { class: "btn", type: "button", onclick: () => { if (leave()) dlg.close(); } }, "Cerrar");
+  dlg.oncancel = (e) => { if (!leave()) e.preventDefault(); };
+  dlg.onclose = () => {
+    dlg.replaceChildren(); dlg.classList.remove("full"); dlg.onclose = dlg.oncancel = null;
+    if (location.hash === "#raid-equipos") history.replaceState(null, "", location.pathname + location.search);
+  };
+  const title = () => h("h2", { id: "raid-title" }, "Equipos de Raid");
+  body.append(h("div", { class: "rbar" }, title(), say, close));
+  dlg.replaceChildren(body); dlg.classList.add("full");
+  if (dlg.open) { /* ya abierta */ } else if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  if (!repo) { say.textContent = "Todavía no hay datos de Raid del portátil."; return; }
+  let file, data;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${usageRepo()}/contents/raid-equipos.json?ref=uso`, { headers: ghHeaders(config.token, true), cache: "no-store" });
+    if (res.status === 404) { say.textContent = "Los equipos salen después de la próxima sesión del bot."; return; }
+    if (!res.ok) throw new Error(`GitHub respondió con el error ${res.status} al leer los equipos.`);
+    data = await res.json(); file = await raidRead(repo, RAID_MODS_FILE);
+  } catch (e) { say.textContent = e.message; return; }
+  if (!Array.isArray(data.lugares) || !data.lugares.length) { say.textContent = "Los equipos salen después de la próxima sesión del bot."; return; }
+  const all = data.campeones || [], byId = new Map(all.map((c) => [c.id, c]));
+  const best = (n) => all.find((c) => c.nombre === n);                  // la lista viene de más a menos rango
+  const mine = {};
+  for (const [k, v] of Object.entries(file.data.equipos || {})) if (Array.isArray(v) && v.length) mine[k] = v.map((c) => ({ id: c.id, nombre: c.nombre }));
+  let place = data.lugares[0].id;
+  const gear = data.equipo || { campeones: {}, piezas: [], conjuntos: {} }, gearOf = new Map(gear.piezas.map((p) => [p.id, p])), picks = {};
+  for (const [n, v] of Object.entries(file.data.piezas || {})) {      // las que ya no existen se olvidan
+    const ok = Object.entries(v || {}).filter(([, id]) => gearOf.has(id));
+    if (ok.length) picks[n] = Object.fromEntries(ok);
+  }
+  let who = null;
+  const enc = (n) => `${n.rango}★ nv ${n.nivel}`;
+  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    save.disabled = true; say.textContent = "Guardando…";
+    try {
+      const { equipos, piezas, ...rest } = file.data;
+      const next = { modulos: {}, ...rest, ...(Object.keys(mine).length ? { equipos: mine } : {}), ...(Object.keys(picks).length ? { piezas: picks } : {}) };
+      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, next, "Equipos de Raid (desde el tablero)");
+      file.data = next; dirty = bye = false; draw(); say.textContent = "Guardado. Vale desde la próxima sesión.";
+    } catch (e) { say.textContent = e.message; save.disabled = false; }
+  } }, "Guardar");
+  const change = (fn) => { fn(); dirty = true; bye = false; draw(); say.textContent = "Cambios sin guardar."; };
+  /* Los que van: los del usuario (si una copia ya no está, la mejor de ese campeón) o los que pone el bot hoy. */
+  const team = (l) => (mine[l.id] ? mine[l.id].map((c) => ((byId.get(c.id) || {}).nombre === c.nombre ? byId.get(c.id) : best(c.nombre)) || { ...c, falta: true }) : ((l.hoy || {}).campeones || []).map((id) => byId.get(id)).filter(Boolean));
+  const put = (l, list) => change(() => { mine[l.id] = list.map((c) => ({ id: c.id, nombre: c.nombre })); });
+  const pick = (l, now, i) => {
+    const value = (c) => l.aporta && l.aporta[c.nombre] ? Object.entries(l.aporta[c.nombre]).reduce((s, [k, v]) => s + (l.papeles[k] && l.papeles[k].importante ? Math.min(1, v) : 0), 0) : 0;
+    const opt = (c) => h("option", { value: String(c.id) }, `${c.nombre} · ${enc(c)}`);
+    const rank = [...all].sort((a, b) => value(b) - value(a)), top = rank.slice(0, 8);
+    const s = h("select", { "aria-label": i ? `Campeón ${i + 1}` : "Líder", onchange: (e) => {
+      const list = [...now], c = byId.get(+e.target.value), at = c ? list.findIndex((x) => x.id === c.id) : -1;
+      if (!c) list.splice(i, 1); else { if (at >= 0 && list[i]) list[at] = list[i]; else if (at >= 0) list.splice(at, 1); if (i < list.length) list[i] = c; else list.push(c); }
+      put(l, list);
+    } }, i || !now[i] ? h("option", { value: "" }, "— Vacío —") : "",
+      now[i] && now[i].falta ? h("option", { value: String(now[i].id) }, `${now[i].nombre} (ya no está)`) : "",
+      h("optgroup", { label: "Los que más aportan aquí" }, ...top.map(opt)), h("optgroup", { label: "Los demás" }, ...rank.slice(8).sort((a, b) => a.nombre.localeCompare(b.nombre)).map(opt)));
+    s.value = now[i] ? String(now[i].id) : "";
+    return s;
+  };
+  const covers = (l, names) => {          // lo que cubre un equipo, contando a todos a rango 6 y nivel 60
+    const got = {};
+    for (const n of names) for (const [k, v] of Object.entries((l.aporta || {})[n] || {})) got[k] = (got[k] || 0) + v;
+    const out = { ok: [], half: [], bad: [] }, min = data.cubierto || .4;
+    for (const [k, p] of Object.entries(l.papeles || {})) { const v = got[k] || 0; if (v >= min) out.ok.push(p.nombre); else if (p.importante) (v >= min / 3 ? out.half : out.bad).push(p.nombre); }
+    return out;
+  };
+  const tags = (c) => h("div", { class: "rtags" }, ...c.ok.map((t) => h("span", { class: "ok" }, "✓ " + t)), ...c.half.map((t) => h("span", { class: "half" }, "A medias: " + t)), ...c.bad.map((t) => h("span", { class: "bad" }, "Falta: " + t)));
+  const piece = (p) => h("li", null, h("span", null, `${RAID_GEAR[p.hueco] || p.hueco} ${p.estrellas}★${p.nivel ? ` +${p.nivel}` : ""}`),
+    h("span", null, `${RAID_STATS[p.principal] || p.principal || ""}${p.porcentaje && !["cr", "cd"].includes(p.principal) ? " %" : ""}${p.la_lleva ? ` · la lleva ${p.la_lleva}` : ""}`));
+  /* Piezas a mano de un campeón: un hueco sin elegir se queda con lo que lleva y lo sigue llevando el bot. */
+  const setPiece = (n, slot, id) => {
+    for (const [o, v] of Object.entries(picks)) for (const [s, x] of Object.entries(v)) if (x === id) delete v[s];          // una pieza, un campeón
+    if (id) (picks[n] = picks[n] || {})[slot] = id; else if (picks[n]) delete picks[n][slot];
+    for (const o of Object.keys(picks)) if (!Object.keys(picks[o]).length) delete picks[o];
+  };
+  const setName = (p) => (gear.conjuntos[p.conjunto_id] || {}).nombre || "sin conjunto";
+  const pieceName = (p) => `${p.estrellas}★ +${p.nivel} · ${RAID_STATS[p.principal] || p.principal}${p.porcentaje && !["cr", "cd"].includes(p.principal) ? " %" : ""} · ${setName(p)}`;
+  const gearBox = (l, now) => {
+    const names = Object.keys(gear.campeones), inTeam = [...new Set([...now, ...((l.meta || {}).campeones || [])].map((c) => c.nombre))].filter((n) => gear.campeones[n]);
+    if (!names.length) return "";
+    if (!who || !gear.campeones[who]) who = inTeam[0] || names[0];
+    const c = gear.campeones[who], worn = gear.piezas.filter((p) => p.de === c.id), mineP = picks[who] || {};
+    const taken = new Map(Object.entries(picks).filter(([n]) => n !== who).flatMap(([n, v]) => Object.values(v).map((id) => [id, n])));
+    const slots = Object.keys(RAID_GEAR).slice(0, 6), final = [];
+    for (const s of Object.keys(RAID_GEAR)) { const p = mineP[s] ? gearOf.get(mineP[s]) : worn.find((x) => x.hueco === s && !taken.has(x.id)); if (p) final.push(p); }
+    const before = raidGearStats(c, worn, gear.conjuntos), after = raidGearStats(c, final, gear.conjuntos);
+    const goal = ((l.meta || {}).campeones || []).find((x) => x.nombre === who && x.piezas);
+    const sel = h("select", { "aria-label": "Campeón de las piezas", onchange: (e) => { who = e.target.value; draw(); } },
+      h("optgroup", { label: `En los equipos de ${l.nombre}` }, ...inTeam.map((n) => h("option", { value: n }, n))),
+      h("optgroup", { label: "Los demás" }, ...names.filter((n) => !inTeam.includes(n)).map((n) => h("option", { value: n }, n))));
+    sel.value = who;
+    const row = (s) => {
+      const has = worn.find((p) => p.hueco === s), p = mineP[s] ? gearOf.get(mineP[s]) : null;
+      const pickP = h("select", { "aria-label": RAID_GEAR[s], onchange: (e) => change(() => setPiece(who, s, +e.target.value || null)) },
+        h("option", { value: "" }, `Automático${has ? ` (lleva ${pieceName(has)})` : " (vacío)"}`),
+        ...gear.piezas.filter((x) => x.hueco === s && (x.vista || x === p || x === has)).map((x) => h("option", { value: String(x.id) },
+          `${pieceName(x)}${x === has ? " · la lleva ya" : taken.has(x.id) ? ` · elegida para ${taken.get(x.id)}` : x.la_lleva ? ` · la lleva ${x.la_lleva}` : ""}`)));
+      pickP.value = p ? String(p.id) : "";
+      const see = p || has;
+      return h("div", { class: "rslot", "data-gear": s }, h("small", null, RAID_GEAR[s]), pickP,
+        see && see.subs.length ? h("small", null, `También da: ${see.subs.map((x) => RAID_STATS[x] || x).join(", ")}.`) : "",
+        p && p.la_lleva && p.la_lleva !== who ? h("small", { class: "rwarn" }, `Se la quitará a ${p.la_lleva}.`) : "");
+    };
+    return h("section", { "data-pieces": "" },
+      h("div", { class: "rhead" }, h("h3", null, "Piezas de cada campeón"), sel),
+      h("p", null, "Valen en todas partes, no solo aquí: en el juego cada campeón lleva un único equipo. Lo que elijas lo pone el bot en la próxima sesión, no se lo cambia a nadie más ni lo vende. Donde pone «Automático» sigue decidiendo él."),
+      h("div", { class: "rteam" }, ...slots.map(row)),
+      h("div", { class: "rtags", "data-stats": "" }, ...["hp", "atk", "def", "spd", "cr", "cd", "acc", "res"].map((s) => { const d = after[s] - before[s];
+        return h("span", { class: d > 0 ? "ok" : d < 0 ? "bad" : "" }, `${RAID_STATS[s]} ${after[s]}${["cr", "cd"].includes(s) ? " %" : ""}${d ? ` (${d > 0 ? "+" : "−"}${Math.abs(d)})` : ""}`); })),
+      h("p", null, `Calculado con ${who} a rango 6 y nivel 60 y las piezas a +16; entre paréntesis, el cambio respecto a lo que lleva. Aquí se piden ${l.precision} de precisión en la fase ${l.objetivo}.`),
+      h("div", { class: "rhead" }, goal ? h("button", { class: "btn", type: "button", onclick: () => change(() => goal.piezas.filter((x) => slots.includes(x.hueco) && gearOf.has(x.id) && (gearOf.get(x.id).vista || gearOf.get(x.id).de === c.id)).forEach((x) => setPiece(who, x.hueco, x.id))) }, "Poner las del equipo de la fase 20") : h("span"),
+        Object.keys(mineP).length ? h("button", { class: "btn", type: "button", onclick: () => change(() => { delete picks[who]; }) }, `Todo automático en ${who}`) : ""),
+      h("p", null, "Los accesorios (anillo, amuleto y estandarte) los sigue poniendo el bot."));
+  };
+  const draw = () => {
+    save.disabled = !dirty;
+    const l = data.lugares.find((x) => x.id === place), now = team(l), own = !!mine[l.id], goal = (l.meta || {}).campeones || [];
+    const full = [...Array(5).keys()].slice(0, Math.min(5, now.length + 1));
+    const slot = (i) => { const c = now[i]; return h("div", { class: "rslot", "data-slot": String(i) }, h("small", null, i ? `Campeón ${i + 1}` : "Líder"), pick(l, now, i),
+      c && !c.falta ? h("small", null, `Ahora: ${enc(c)}. Hace: ${c.hace}.`) : "", c && c.falta ? h("small", { class: "rwarn" }, "Ya no está en la cuenta: irá uno recomendado en su sitio.") : "",
+      c && c.comida && own ? h("small", { class: "rwarn" }, "Es comida: el bot puede gastarlo. Si pasa, irá otro igual o uno recomendado.") : ""); };
+    body.replaceChildren(
+      h("div", { class: "rbar" }, title(), say, close, save),
+      h("div", { class: "rplaces", role: "group", "aria-label": "Mazmorra" }, ...data.lugares.map((x) => h("button", { type: "button", "data-place": x.id, "aria-pressed": String(x.id === place), onclick: () => { place = x.id; draw(); } },
+        h("b", null, x.nombre), h("span", { class: "rprog" }, h("i", { style: `width:${Math.min(100, x.ganada / x.objetivo * 100)}%` })),
+        h("small", null, x.ganada ? `Ganada hasta la fase ${x.ganada} de ${x.objetivo}` : `Sin empezar · meta: fase ${x.objetivo}`), h("small", null, mine[x.id] ? "Equipo elegido por ti" : "Equipo automático")))),
+      h("section", { "data-now": "" },
+        h("div", { class: "rhead" }, h("h3", null, `Equipo que va a ${l.nombre}`), own ? h("button", { class: "btn", type: "button", onclick: () => change(() => { delete mine[l.id]; }) }, "Volver al automático") : ""),
+        h("p", null, own ? "Lo has elegido tú: el bot llevará este, con el primero de líder, y lo dejará guardado también en el juego." : `Lo elige el bot con lo que tienes hoy para la fase ${l.siguiente}. Si cambias a alguien, manda el tuyo.`),
+        l.seguro ? h("p", null, `Con lo aprendido en los combates, este equipo aguanta hasta la fase ${l.seguro}.`) : "",
+        h("div", { class: "rteam" }, ...full.map(slot)),
+        h("p", null, "Cuando estén todos a rango 6 y nivel 60, este equipo hace:"), tags(covers(l, now.map((c) => c.nombre)))),
+      h("section", { "data-goal": "" },
+        h("div", { class: "rhead" }, h("h3", null, `Para llegar a la fase ${l.objetivo}`), goal.length ? h("button", { class: "btn", type: "button", onclick: () => put(l, goal.map((c) => byId.get(c.id) || c)) }, "Poner este equipo") : ""),
+        h("p", null, `Jefe: ${l.jefe}, de ${RAID_ELEM[l.elemento] || l.elemento}. En la fase ${l.objetivo} los que ponen efectos necesitan unos ${l.precision} de precisión, y todos, más de ${l.velocidad} de velocidad.`),
+        goal.length ? h("p", null, "El mejor equipo con los campeones que tienes, subidos a rango 6 y nivel 60, y las piezas que les tocarían de las que hay hoy:") : "",
+        h("div", { class: "rteam" }, ...goal.map((c, i) => h("div", { class: "rslot", "data-goal-champ": c.nombre }, h("b", null, c.nombre), h("small", null, `${i ? "" : "Líder. "}Ahora: ${enc(c)}. Hace: ${c.hace}.`),
+          c.stats ? h("small", { class: c.precision_ok ? "" : "rwarn" }, `Con estas piezas: ${c.stats.spd} de velocidad y ${c.stats.acc} de precisión${c.precision_ok ? "" : " (no llega)"}.`) : "",
+          c.piezas ? h("details", null, h("summary", null, `Piezas (${c.piezas.length})`), h("ul", { class: "rgear" }, ...c.piezas.map(piece))) : "",
+          c.buscar && c.buscar.length ? h("details", null, h("summary", null, "Qué buscar"), h("ul", { class: "rgear" }, ...c.buscar.map((t) => h("li", null, h("span", null, t))))) : ""))),
+        (l.meta || { falta: [] }).falta.length ? h("div", null, h("p", null, "Lo que ni ese equipo hace bien, y quién lo hace (raros o por debajo) por si te sale:"), h("ul", { class: "rgear", "data-missing": "" }, ...l.meta.falta.map((f) => h("li", null, h("span", null, f.que), h("span", null, f.quien.length ? f.quien.join(", ") : "nadie de rareza asequible"))))) : ""),
+      gearBox(l, now),
+      h("p", null, "El bot empieza a subir fases cuando el líder llega a rango 6 y nivel 60; el equipo que elijas se queda guardado hasta entonces. En automático solo viste a los que tengan «Ponerle equipo» en «Campeones de Raid»."),
+      h("p", null, `Datos del ${new Date(data.hecho * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}.`));
+  };
+  say.textContent = ""; draw();
 }
 function openReport(name, text) {
   const dlg = $("view-dlg");
@@ -3270,6 +3466,7 @@ async function doSetModel(repo, id, model) {
 /* ---------- enlace directo a una tarea (#tarea=usuario/repo:T-001), p. ej. desde el aviso del móvil ---------- */
 let hashHandled = false;
 function openFromHash() {
+  if (location.hash === "#raid-equipos" && !state.demo) { if (!document.querySelector("#raid-dlg .reqs")) openRaidTeams(); return; }
   const m = /^#tarea=([^:]+):(.+)$/.exec(decodeURIComponent(location.hash || ""));
   if (!m || hashHandled || state.demo) return;
   hashHandled = true;
