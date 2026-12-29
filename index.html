@@ -249,8 +249,14 @@ a{color:var(--accent)}
 .rmod{display:flex;gap:6px 12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}
 .rmod>div:first-child{flex:1 1 220px}
 .rmod small{display:block;color:var(--muted);font-size:12.5px}
-.rup{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
-.rup select{flex:1 1 220px;min-width:0}
+.rcal h3{margin:6px 0 0;font-size:15px}
+.rchamp{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.rchamp .rmod{border-top:0;padding-top:0}
+.rfields{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:end}
+.rfield{display:flex;flex-direction:column;gap:3px;font-size:12.5px;flex:1 1 150px;min-width:0}
+.rfield span,.rnote{color:var(--muted);font-size:12.5px}
+.rcheck{display:flex;gap:6px;align-items:center;min-height:36px;font-size:13.5px}
+.rrest{display:flex;flex-direction:column;gap:8px}
 .rcal .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .rcal .row .spacer{flex:1}
 .rcal .status{min-height:1.4em}
@@ -2580,7 +2586,8 @@ function raidSession() {
   if (r.espera) items.push(h("span", { class: "uw", "data-pc": "Raid espera", title: "Raidbot no juega por ahora." }, h("span", null, `Raid espera: ${r.espera}`)));
   if (r.servicio && r.repo) items.push(h("span", { class: "uw", "data-pc": "Calendario" },
     h("button", { class: "btn ghost", type: "button", title: "Ver las próximas sesiones de Raid y elegir cuándo puede jugar", onclick: openRaidCal }, "📅 Calendario de Raid"),
-    h("button", { class: "btn ghost", type: "button", title: "Elegir qué hace el bot de Raid y pedirle que suba a un campeón", onclick: openRaidMods }, "🧩 Módulos de Raid")));
+    h("button", { class: "btn ghost", type: "button", title: "Elegir qué hace el bot de Raid", onclick: openRaidMods }, "🧩 Módulos de Raid"),
+    h("button", { class: "btn ghost", type: "button", title: "Elegir a qué campeones sube el bot, en qué orden y qué gasta en cada uno", onclick: openRaidChamps }, "🏆 Campeones de Raid")));
   return items.length ? h("span", { class: "ug", "data-g": "raid" }, ...items) : null;
 }
 /* ---------- calendario de Raid ----------
@@ -2726,7 +2733,7 @@ async function openRaidCal() {
 }
 /* ---------- módulos de Raid ----------
    Qué hace el bot: modulos.json, en la misma rama que el calendario. modulos: lo que no está en «si»; una_vez: elección para una sola sesión (el bot
-   recuerda el id que ya usó); subir: campeón que se pide llevar a nivel 60. Los nombres y niveles son los de raidbot/modulos.py. */
+   recuerda el id que ya usó); plan: los campeones que sube (ventana «Campeones de Raid»). Los nombres y niveles son los de raidbot/modulos.py. */
 const RAID_MODS_FILE = "modulos.json";
 const RAID_LEVELS = { si: "Sí", misiones: "Solo misiones", no: "No" };
 const RAID_MODS = [
@@ -2735,11 +2742,11 @@ const RAID_MODS = [
   ["taberna", "Taberna", 1, "Sube campeones de rango. Gasta campeones de comida."],
   ["portal", "Portal", 1, "Abre fragmentos misteriosos cuando hace falta comida."],
   ["mercado", "Mercado", 1, "Compra fragmentos y comida con plata y desbloquea casillas, también con gemas."],
-  ["mazmorras", "Mazmorras", 0, "Solo entra cuando lo pide una misión."],
+  ["mazmorras", "Mazmorras", 0, "Entra cuando lo pide una misión y, con el líder a nivel 60, también por piezas y pociones."],
   ["pases", "Misiones de los pases", 0, "Gasta la plata y mejora las piezas que piden los pases. Los premios gratis se cobran siempre."],
   ["mejora", "Mejorar objetos", 0, "Solo mejora cuando lo pide una misión o un pase."],
   ["venta", "Vender objetos malos", 0, "Vende los que no sirven."],
-  ["equipo", "Equipar a Kael", 0, "Le pone las mejores piezas."],
+  ["equipo", "Equipar a los campeones", 0, "Pone las mejores piezas a los que lo tengan marcado en «Campeones de Raid»."],
   ["mina", "Mina de gemas", 0, "La desbloquea y la mejora con gemas."],
   ["coleccion", "Ampliar la colección", 0, "Compra más sitio para campeones con plata."],
 ];
@@ -2772,14 +2779,14 @@ async function openRaidMods() {
   const used = file.data.una_vez && file.data.una_vez.id === raid.una_vez_usada;
   const always = raidModsClean(file.data.modulos);
   let one = file.data.una_vez && !used ? { id: file.data.una_vez.id, modulos: raidModsClean(file.data.una_vez.modulos) } : null;
-  let up = typeof file.data.subir === "string" ? file.data.subir : "", once = !!one, dirty = false;
+  let once = !!one, dirty = false;
+  const { plan, subir } = file.data;       // son de «Campeones de Raid»: aquí se guardan como estaban
   const others = (raid.cuentas || []).filter((c) => c && c.id), perAcc = { ...(file.data.cuentas || {}) };
   let acc = null;                          // null: la principal
-  const cand = raid.candidatos || {}, all = cand.campeones || [], tips = (cand.recomendados || []).filter((n) => all.some((c) => c.nombre === n));
   const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
     save.disabled = true; say.textContent = "Guardando…";
     try {
-      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, { modulos: always, ...(Object.keys(perAcc).length ? { cuentas: perAcc } : {}), ...(one ? { una_vez: one } : {}), ...(up ? { subir: up } : {}) }, "Módulos de Raid (desde el tablero)");
+      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, { modulos: always, ...(Object.keys(perAcc).length ? { cuentas: perAcc } : {}), ...(one ? { una_vez: one } : {}), ...(plan ? { plan } : {}), ...(subir ? { subir } : {}) }, "Módulos de Raid (desde el tablero)");
       dirty = false; say.textContent = "Guardado. Vale desde la próxima sesión; la que esté en marcha acaba como empezó.";
     } catch (e) { say.textContent = e.message; save.disabled = false; }
   } }, "Guardar");
@@ -2808,22 +2815,94 @@ async function openRaidMods() {
     } }, text);
     const same = (v) => JSON.stringify(raidModsClean(v)) === JSON.stringify(raidModsClean(now));
     const rows = raidModRows(now, (v) => change(() => put(v))());
-    const opt = (n) => { const c = all.find((x) => x.nombre === n); return h("option", { value: n }, c ? `${n} (rango ${c.rango}, nivel ${c.nivel})` : n); };
-    const rest = all.map((c) => c.nombre).filter((n) => !tips.includes(n));
-    if (up && !tips.includes(up) && !rest.includes(up)) rest.unshift(up);
-    const pick = h("select", { id: "raid-up", onchange: (e) => { up = e.target.value; dirty = true; draw(); } }, h("option", { value: "" }, "A nadie: sigue el orden de siempre"),
-      tips.length ? h("optgroup", { label: "Recomendados por el bot" }, ...tips.map(opt)) : "", rest.length ? h("optgroup", { label: "Los demás" }, ...rest.map(opt)) : "");
-    pick.value = up;
     body.replaceChildren(h("h2", { id: "raid-title" }, "Módulos de Raid"), tabs,
       h("div", { class: "rmode" }, mode(false, "Siempre"), mode(true, "Solo la próxima sesión"),
         once ? h("button", { class: "btn ghost", type: "button", onclick: change(() => { one = null; once = false; }) }, "Quitar lo de la próxima sesión") : ""),
       h("p", null, once ? "Se usa en la próxima sesión, aunque su franja del calendario diga otra cosa, y después vuelve lo de «Siempre»." : "«Solo misiones» hace lo justo para las misiones diarias, semanales, mensuales y de los pases. Cobrar premios se hace siempre. Las franjas con elección propia en el calendario hacen la suya."),
       h("div", { class: "rmode" }, ...Object.entries(RAID_PRESETS).map(([n, f]) => h("button", { class: "btn", type: "button", "data-preset": n, "aria-pressed": String(same(f())), onclick: change(() => put(f())) }, n))),
       ...rows,
-      h("label", { class: "rup" }, h("b", null, "Conseguir comida y subir a nivel 60 a"), pick),
-      h("p", null, up ? `${up} pasa por delante de todos. La Taberna, la Campaña y el Portal se encienden hasta que llegue, aunque aquí estén apagados${one ? "; en la próxima sesión manda lo elegido solo para ella" : ""}.`
-        : all.length ? "Se puede pedir uno cada vez." : "La lista de campeones sale después de la próxima sesión."),
+      h("p", null, "A quién sube el bot y qué gasta en cada uno se elige en «Campeones de Raid»."),
       say, h("div", { class: "row" }, h("span", { class: "spacer" }), close, save));
+  };
+  say.textContent = "";
+  draw();
+}
+/* ---------- campeones de Raid ----------
+   A quién sube el bot, por orden, y qué gasta en cada uno: clave «plan» de modulos.json. La lista, la recomendación y el plan de serie los publica
+   el bot en candidatos.json (raidbot/modulos.py); aquí no se decide nada. */
+const RAID_GOALS = [["4", "Rango 4"], ["5", "Rango 5"], ["6", "Rango 6"], ["60", "Rango 6 y nivel 60"]];
+const RAID_MASTERY = [["no", "No subirlas"], ["minotauro", "Con el Minotauro"], ["gemas", "Con gemas"]];
+const raidEntry = (c) => ({ nombre: c.nombre, rango: c.rango || 6, nivel: c.nivel || null, ascender: +c.ascender || 0, equipo: !!c.equipo, libros: !!c.libros, maestrias: c.maestrias || "no", ...(c.lider ? { lider: true } : {}) });
+async function openRaidChamps() {
+  const dlg = $("raid-dlg"), raid = state.live.raid, repo = raid.repo;
+  const say = h("span", { class: "status", role: "status" }, "Cargando…"), body = h("div", { class: "rcal" });
+  const close = h("button", { class: "btn", type: "button", onclick: () => dlg.close() }, "Cerrar");
+  dlg.onclose = () => { dlg.replaceChildren(); dlg.onclose = null; };
+  body.append(h("h2", { id: "raid-title" }, "Campeones de Raid"), say, h("div", { class: "row" }, close));
+  dlg.replaceChildren(body);
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  let file;
+  try { file = await raidRead(repo, RAID_MODS_FILE); } catch (e) { say.textContent = e.message; return; }
+  const cand = raid.candidatos || {}, all = cand.campeones || [], of = (n) => all.find((c) => c.nombre === n);
+  const advice = (c) => raidEntry({ nombre: c.nombre, ...(c.consejo || { rango: 6, nivel: 60, ascender: 6, equipo: true }) });
+  let mine = Array.isArray(file.data.plan) && file.data.plan.length > 0;
+  let plan = (mine ? file.data.plan : cand.serie || []).map(raidEntry), dirty = false, find = "";
+  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    save.disabled = true; say.textContent = "Guardando…";
+    try {
+      const { subir, ...rest } = file.data;      // la petición suelta de antes la sustituye el orden de la lista
+      const next = { modulos: {}, ...rest, plan };
+      file.sha = await raidWrite(repo, RAID_MODS_FILE, file.sha, next, "Campeones de Raid (desde el tablero)");
+      file.data = next; mine = true; dirty = false; draw();
+      say.textContent = "Guardado. Vale desde la próxima sesión; la que esté en marcha acaba como empezó.";
+    } catch (e) { say.textContent = e.message; save.disabled = false; }
+  } }, "Guardar");
+  const change = (fn) => { fn(); dirty = true; draw(); };
+  const select = (label, options, value, set) => {
+    const s = h("select", { "aria-label": label, onchange: (e) => change(() => set(e.target.value)) }, ...options.map(([v, t]) => h("option", { value: v }, t)));
+    s.value = value;
+    return h("label", { class: "rfield" }, h("span", null, label), s);
+  };
+  const about = (n) => { const c = of(n); return h("div", null, h("b", null, n), h("small", null, c ? `Ahora: rango ${c.rango}, nivel ${c.nivel}` : "No está en la última lectura de la cuenta"),
+    c && c.consejo ? h("small", null, `Recomendación nº ${c.consejo.puesto}: hasta rango ${c.consejo.rango}${c.consejo.nivel ? ` y nivel ${c.consejo.nivel}` : ""}. ${c.consejo.motivo ? c.consejo.motivo[0].toUpperCase() + c.consejo.motivo.slice(1) + "." : ""}`) : ""); };
+  const check = (label, on, set) => h("label", { class: "rcheck" }, h("input", { type: "checkbox", ...(on ? { checked: "" } : {}), onchange: (e) => change(() => set(e.target.checked)) }), label);
+  const swap = (i, j) => change(() => { [plan[i], plan[j]] = [plan[j], plan[i]]; });
+  const row = (p, i) => h("div", { class: "rchamp", role: "group", "aria-label": p.nombre, "data-champ": p.nombre },
+    h("div", { class: "rmod" }, about(p.nombre), h("div", { class: "rmode" },
+      h("button", { class: "btn", type: "button", "aria-label": `Subir a ${p.nombre} en la lista`, ...(i ? {} : { disabled: "" }), onclick: () => swap(i, i - 1) }, "↑"),
+      h("button", { class: "btn", type: "button", "aria-label": `Bajar a ${p.nombre} en la lista`, ...(i < plan.length - 1 ? {} : { disabled: "" }), onclick: () => swap(i, i + 1) }, "↓"),
+      h("button", { class: "btn", type: "button", "data-out": p.nombre, onclick: () => change(() => plan.splice(i, 1)) }, "Quitar"))),
+    h("div", { class: "rfields" },
+      select("Subir hasta", RAID_GOALS, p.nivel ? "60" : String(Math.max(4, p.rango)), (v) => { p.rango = Math.min(6, +v); p.nivel = v === "60" ? 60 : null; }),
+      select("Ascender hasta", [0, 1, 2, 3, 4, 5, 6].map((n) => [String(n), n ? `${n} ${n === 1 ? "estrella" : "estrellas"}` : "No ascender"]), String(p.ascender), (v) => { p.ascender = +v; }),
+      select("Maestrías", RAID_MASTERY, p.maestrias, (v) => { p.maestrias = v; }),
+      check("Gastar libros", p.libros, (v) => { p.libros = v; }), check("Ponerle equipo", p.equipo, (v) => { p.equipo = v; }),
+      check("Va de líder", p.lider, (v) => { plan.forEach((x) => delete x.lider); if (v) p.lider = true; })),
+    p.lider ? h("small", { class: "rnote", "data-leader": "" }, `Va de líder en todos los combates. Si el bot no lo conoce, aprende su cara la primera vez.${(of(p.nombre) || { rango: 0 }).rango < 5 ? ` Ojo: ${p.nombre} aún no llega a rango 5 y se perderían combates que ahora se ganan.` : ""}`) : "",
+    p.maestrias === "gemas" ? h("small", { class: "rnote", "data-gems": "" }, `Cuesta 800 gemas${Number.isFinite(cand.gemas) ? ` (en la última sesión tenías ${cand.gemas})` : ""}. Prioridad ahora: la mina de gemas y las casillas del mercado. Con esta opción van antes las maestrías de ${p.nombre}, y todo lo demás espera; una vez compradas, vuelve el orden de ahora.`) : "",
+    p.maestrias !== "no" ? h("small", { class: "rnote" }, "El bot todavía no sabe subir maestrías: guarda tu elección, pero por ahora no gasta ni reserva nada para ellas.") : "",
+    p.rango < 6 && (p.ascender || p.equipo) ? h("small", { class: "rnote" }, "El equipo y las estrellas moradas empiezan en rango 6; con este tope no llegará.") : "");
+  const draw = () => {
+    save.disabled = !dirty || !plan.length;
+    if (dirty) say.textContent = plan.length ? "Cambios sin guardar." : "Tiene que quedar al menos un campeón.";
+    const rest = all.filter((c) => !plan.some((p) => p.nombre === c.nombre)).sort((a, b) => ((a.consejo || {}).puesto || 99) - ((b.consejo || {}).puesto || 99));
+    const list = h("div", { class: "rrest" }), fill = () => list.replaceChildren(...rest.filter((c) => c.nombre.toLowerCase().includes(find.trim().toLowerCase())).map((c) => h("div", { class: "rmod" }, about(c.nombre),
+      h("button", { class: "btn", type: "button", "data-add": c.nombre, onclick: () => change(() => plan.push(advice(c))) }, "Añadir"))));
+    fill();
+    const tips = all.filter((c) => c.consejo).sort((a, b) => a.consejo.puesto - b.consejo.puesto);
+    body.replaceChildren(h("h2", { id: "raid-title" }, "Campeones de Raid"),
+      h("p", null, "El bot trabaja con el primero que no haya llegado a su meta y luego pasa al siguiente. Lo que no marques no lo gasta. Los de esta lista nunca se usan como comida."),
+      all.length ? "" : h("p", null, "La lista de campeones sale después de la próxima sesión."),
+      plan.length && !plan.some((p) => p.lider) ? h("p", { "data-noleader": "" }, `Nadie de la lista va de líder: seguirá ${((cand.serie || []).find((c) => c.lider) || {}).nombre || "el de siempre"}.`) : "",
+      mine || dirty || !plan.length ? "" : h("p", null, "Este es el plan de serie del bot. En cuanto guardes, manda el tuyo."),
+      h("div", { class: "rmode" }, h("button", { class: "btn", type: "button", ...(tips.length ? {} : { disabled: "" }), onclick: () => change(() => {
+        const books = new Map(plan.map((p) => [p.nombre, p]));      // libros y maestrías no los recomienda: se quedan como estén
+        plan = tips.map((c) => ({ ...advice(c), ...((books.get(c.nombre) || {}).lider ? { lider: true } : {}), libros: !!(books.get(c.nombre) || {}).libros, maestrias: (books.get(c.nombre) || {}).maestrias || "no" }));
+      }) }, "Poner lo que recomienda el bot")),
+      ...plan.map(row),
+      h("h3", null, `Los demás (${rest.length})`),
+      rest.length > 8 ? h("input", { type: "search", placeholder: "Buscar campeón", "aria-label": "Buscar campeón", value: find, oninput: (e) => { find = e.target.value; fill(); } }) : "",
+      list, say, h("div", { class: "row" }, h("span", { class: "spacer" }), close, save));
   };
   say.textContent = "";
   draw();
