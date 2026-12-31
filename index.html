@@ -3126,12 +3126,25 @@ async function openRaidTeams() {
       h("p", null, `${who} tiene ${c.tiene.length} de 15. Cada fila pide ese rango: la última, rango 6. Las 15 cuestan ${g} gemas o unos ${m.combates} combates en la fase ${m.fase} del Minotauro (${m.energia} de energía), llevado por otro que ya las tenga todas. Cómo se consiguen se elige en «Campeones de Raid».`),
       h("p", null, "El bot las abre cuando el campeón tiene pergaminos, si en «Campeones de Raid» has elegido cómo subirle las maestrías. Con gemas, después de la mina."));
   };
+  // Lo que pide cada fase y lo que le falta hoy a cada uno (T-058 de Raid). Los datos antiguos no lo traen: entonces no sale nada.
+  const lacks = (c, e) => [
+    c.efectos && c.ahora.acc < e.precision ? `${e.precision - c.ahora.acc} de precisión` : "",
+    c.ahora.spd <= e.velocidad ? `${e.velocidad + 1 - c.ahora.spd} de velocidad` : ""].filter(Boolean).join(" y ");
+  const gap = (l, c) => {
+    if (!c.ahora || !l.exige) return "";
+    const f = l.exige.map((e) => [e.fase, lacks(c, e)]).filter((x) => x[1]);
+    return h("small", { class: f.length ? "rwarn" : "", "data-gap": "" }, f.length ? f.map(([n, t]) => `Para la fase ${n} le faltan ${t}.`).join(" ") : "Tiene la velocidad y la precisión que hacen falta.");
+  };
+  const harder = (l) => (l.exige || []).filter((e) => e.vida_x).map((e) => {
+    const x = (v) => `${v.toLocaleString("es-ES", { maximumFractionDigits: 1 })} veces`;
+    return h("p", { "data-harder": "" }, `El jefe de la fase ${e.fase} tiene ${x(e.vida_x)} la vida del de la ${l.ganada}, la última ganada, y pega ${x(e.golpe_x)} lo que aquel.`);
+  });
   const draw = () => {
     save.disabled = !dirty;
     const l = data.lugares.find((x) => x.id === place), now = team(l), own = !!mine[l.id], goal = (l.meta || {}).campeones || [];
     const full = [...Array(5).keys()].slice(0, Math.min(5, now.length + 1));
     const slot = (i) => { const c = now[i]; return h("div", { class: "rslot", "data-slot": String(i) }, h("small", null, i ? `Campeón ${i + 1}` : "Líder"), pick(l, now, i),
-      c && !c.falta ? h("small", null, `Ahora: ${enc(c)}. Hace: ${c.hace}.`) : "", c && c.falta ? h("small", { class: "rwarn" }, "Ya no está en la cuenta: irá uno recomendado en su sitio.") : "",
+      c && !c.falta ? h("small", null, `Ahora: ${enc(c)}. Hace: ${c.hace}.`) : "", c && !c.falta ? gap(l, c) : "", c && c.falta ? h("small", { class: "rwarn" }, "Ya no está en la cuenta: irá uno recomendado en su sitio.") : "",
       c && c.comida && own ? h("small", { class: "rwarn" }, "Es comida: el bot puede gastarlo. Si pasa, irá otro igual o uno recomendado.") : ""); };
     body.replaceChildren(
       h("div", { class: "rbar" }, title(), say, close, save),
@@ -3141,7 +3154,9 @@ async function openRaidTeams() {
       h("section", { "data-now": "" },
         h("div", { class: "rhead" }, h("h3", null, `Equipo que va a ${l.nombre}`), own ? h("button", { class: "btn", type: "button", onclick: () => change(() => { delete mine[l.id]; }) }, "Volver al automático") : ""),
         h("p", null, own ? "Lo has elegido tú: el bot llevará este, con el primero de líder, y lo dejará guardado también en el juego." : `Lo elige el bot con lo que tienes hoy para la fase ${l.siguiente}. Si cambias a alguien, manda el tuyo.`),
-        l.seguro ? h("p", null, `Con lo aprendido en los combates, este equipo aguanta hasta la fase ${l.seguro}.`) : "",
+        !own && l.seguro ? h("p", null, `Con lo aprendido en los combates, este equipo aguanta hasta la fase ${l.seguro}.`) : "",
+        !own && typeof l.probable === "number" ? h("p", { "data-odds": "" }, `Probabilidad aproximada de ganar la fase ${l.siguiente}: ${Math.round(l.probable * 100)} %.`) : "",
+        ...harder(l),
         h("div", { class: "rteam" }, ...full.map(slot)),
         h("p", null, "Cuando estén todos a rango 6 y nivel 60, este equipo hace:"), tags(covers(l, now.map((c) => c.nombre)))),
       h("section", { "data-goal": "" },
